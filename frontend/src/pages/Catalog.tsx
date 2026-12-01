@@ -44,7 +44,7 @@ export function useFacets() {
 }
 
 // ------------------------------------------------------------------ elevation
-export function ElevationCatalog({ pid }: { pid: number }) {
+export function ElevationCatalog({ pid, onApplied }: { pid: number; onApplied?: (designId: number) => void }) {
   const nav = useNavigate();
   const facets = useFacets();
   const [flt, setFlt] = useState({ family: "", palette: "", top: "", clad: "", win: "", feature: "" });
@@ -71,7 +71,7 @@ export function ElevationCatalog({ pid }: { pid: number }) {
     setBusy(true);
     try {
       const r = await api<any>(`/api/projects/${pid}/catalog/elevation/${sel.id}/apply`, { method: "POST", body: {} });
-      setDone(r); toast("Elevation style applied – saved as a new drawing version"); load();
+      setDone(r); toast("Elevation style applied – saved as a new drawing version"); load(); if (onApplied && r.design_id) onApplied(r.design_id);
     } catch (e: any) { toast(e.message, "err"); } finally { setBusy(false); }
   };
   const aiRender = async () => {

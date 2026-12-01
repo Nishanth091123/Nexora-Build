@@ -14,6 +14,7 @@ import PlotShapePanel, { type PlotShape } from "../components/design/PlotShapePa
 import DrawingSheets from "../components/design/DrawingSheets";
 import StructuralPanel from "../components/design/StructuralPanel";
 import ApprovalPanel from "../components/design/ApprovalPanel";
+import { ElevationCatalog } from "./Catalog";
 const House3D = lazy(() => import("../components/design/House3D"));  // three.js loads only on the 3D tab
 import Plan3D from "../components/design/Plan3D";
 import { Badge, Card, Empty, Field, PhaseNote, PillTabs, Toggle, toast } from "../components/ui";
@@ -23,7 +24,7 @@ import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { FACINGS, ROOM_TYPES, clone, type Plan, type Room } from "../lib/plan";
 
-type Tab = "ai" | "editor" | "3d" | "sheets" | "structural" | "approval" | "upload" | "rev";
+type Tab = "ai" | "editor" | "3d" | "elevation" | "sheets" | "structural" | "approval" | "upload" | "rev";
 type Quick = { totals: Record<string, number>; breakdown: { group: string; amount: number; pct: number }[]; spec_level: string; rates_state: string; warnings: string[] };
 type DesignRow = { id: number; version: number; title: string; prompt: string; source: string; spec_level: string; estimate_total: number; cost_per_sqft: number; builtup_sqft: number; summary: any; created_at: string; parent_id: number | null; active?: boolean };
 type Suggestion = { label: string; requirements: any; notes: string[] };
@@ -59,7 +60,7 @@ export default function DesignPage() {
   const pid = currentProject?.id;
   const allowed = !!currentProject?.permissions?.design;
   const [params] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(() => (["ai", "editor", "3d", "sheets", "structural", "approval", "upload", "rev"].includes(params.get("tab") || "") ? params.get("tab") as Tab : "ai"));
+  const [tab, setTab] = useState<Tab>(() => (["ai", "editor", "3d", "elevation", "sheets", "structural", "approval", "upload", "rev"].includes(params.get("tab") || "") ? params.get("tab") as Tab : "ai"));
   const [text, setText] = useState("");
   const [understood, setUnderstood] = useState<string[]>([]);
   const [questions, setQuestions] = useState<string[]>([]);
@@ -393,7 +394,7 @@ export default function DesignPage() {
 
   const tabs = [
     { id: "ai" as Tab, label: "AI Floor Plan", icon: <Wand2 size={18} /> }, { id: "editor" as Tab, label: "2D Editor", icon: <PenSquare size={18} /> },
-    { id: "3d" as Tab, label: "3D View", icon: <Box size={18} /> }, { id: "sheets" as Tab, label: "Drawing Sheets", icon: <FileText size={18} /> },
+    { id: "3d" as Tab, label: "3D View", icon: <Box size={18} /> }, { id: "elevation" as Tab, label: "Elevation Styles", icon: <Sparkles size={18} /> }, { id: "sheets" as Tab, label: "Drawing Sheets", icon: <FileText size={18} /> },
     { id: "structural" as Tab, label: "Structural", icon: <Layers size={18} /> },
     ...(currentProject?.permissions?.approval ? [{ id: "approval" as Tab, label: "Approval Drawing", icon: <Stamp size={18} /> }] : []),
     { id: "upload" as Tab, label: "Drawing Upload", icon: <Upload size={18} /> },
@@ -817,6 +818,9 @@ export default function DesignPage() {
         </div>
       ))}
 
+      {tab === "elevation" && (!plan || !pid ? <Card><Empty text="Generate or open a plan first." /></Card> : (!saved || dirty) ? <Card><Empty text="Save this design first – the elevation styles are drawn on your saved building (its width, floors and staircase)." /></Card> : (
+        <ElevationCatalog pid={pid} onApplied={async (id) => { await loadDesigns(); await openDesign(id); }} />
+      ))}
       {tab === "sheets" && (!plan || !pid ? <Card><Empty text="Generate or open a plan first." /></Card> : (
         <DrawingSheets pid={pid} plan={plan} saved={saved} dirty={dirty} code={currentProject?.code || "Nexora"} onSpecs={setSpecs} onAddons={setAddons} />
       ))}

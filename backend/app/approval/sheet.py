@@ -53,9 +53,11 @@ def provided_setbacks(plan: dict) -> dict:
             "right": round(P["w"] - max(xs), 2)}
 
 
-def compliance(plan: dict, info: dict) -> dict:
+def compliance(plan: dict, info: dict, height_ft: float | None = None) -> dict:
     """Required vs provided. status: ok | fail | check (needs the owner's value / local body to confirm)."""
     area = area_details(plan)
+    if height_ft:   # 1.28.1: the height printed in the table is the one dimensioned on the front elevation
+        area = {**area, "height_ft": round(height_ft, 1), "height_m": round(height_ft * FT_M, 2)}
     sb = plan.get("setbacks") or {}
     req_m = sb.get("m") or {}
     prov = provided_setbacks(plan)
@@ -75,8 +77,9 @@ def compliance(plan: dict, info: dict) -> dict:
     cov_allowed = _num(info.get("allowed_coverage_pct"))
     rows.append({"item": "Plot coverage", "required": f"max {cov_allowed:g}%" if cov_allowed else "enter permitted coverage",
                  "provided": f"{area['coverage_pct']}%", "status": "check" if not cov_allowed else ("ok" if area["coverage_pct"] <= cov_allowed + 1e-6 else "fail")})
-    cars = sum(1 for lv in plan["levels"] for r in lv["rooms"] if r["type"] == "parking")
-    rows.append({"item": "Car parking", "required": "as per local body", "provided": f"{cars} car space(s)" if cars else "none", "status": "check"})
+    from ..design.sheets import _parking_text
+    pk = _parking_text(plan)
+    rows.append({"item": "Parking", "required": "as per local body", "provided": pk if pk else "none", "status": "check"})
     rows.append({"item": "Rain water harvesting", "required": "mandatory in TN", "provided": "shown on site plan" if info.get("rwh", True) else "not shown",
                  "status": "ok" if info.get("rwh", True) else "fail"})
     fails = sum(r["status"] == "fail" for r in rows)
@@ -131,25 +134,35 @@ def approval_site_plan(plan: dict, info: dict) -> Dwg:
         d.dim_v(P["w"] + 3.6, 0, P["d"], m(P["d"]))
     d.dim_h(bx0, bx1, by0 - 1.4, ft_in(bx1 - bx0))
     # compound wall + gate
-    d.text(P["w"] / 2, 0.5, "GATE", 0.6, layer="DIM")
-    # services (marks only – sizes as per local body / site)
-    marks = []
-    front_ok = by0 > 3.5
-    fy = by0 / 2 if front_ok else None
-    if info.get("rwh", True):
-        marks.append(("RWH PIT", P["w"] - 2.4, fy if front_ok else P["d"] - 2.4))
-    left_slots = [2.6, 8.0, 13.4]  # spread along the front so marks never overlap
-    if info.get("sump"):
-        marks.append(("SUMP", left_slots.pop(0), fy if front_ok else 2.4))
-    if info.get("septic"):
-        if prov["rear"] > 4.5:
-            marks.append(("SEPTIC TANK", 3.0, P["d"] - prov["rear"] / 2))
-        else:
-            marks.append(("SEPTIC TANK", left_slots.pop(0), fy if front_ok else 2.4))
-    for label, x, y in marks:
-        d.arc(x, y, 1.1, 0, 360, "OUTLINE")
-        d.line(x - 0.8, y - 0.8, x + 0.8, y + 0.8, "HATCH")
-        d.text(x, y + 1.5, label, 0.6, layer="MARK", mask=True)
+    if (plan.get("site") or {}).get("gate", True):   # gate gap in the front boundary, label between plot and road
+        from ..design.sheets import gate_x
+        _gx = gate_x(plan, bx0, P["w"])
+        d.line(_gx, 0.0, _gx + 10.0, 0.0, "SETBACK")
+        d.text(_gx + 5.0, -1.9, "GATE (10 ft)", 0.7, layer="DIM", bold=True)
+    # services: septic tank + soak pit (or UGD), sump, RWH pit – placed in the free yard like the sheet-set site plan
+    from ..design.sheets import site_items
+    plan_ = {**plan, "site": {**(plan.get("site") or {}), "rwh": bool(info.get("rwh", True)), "sump": info.get("sump") is not False}}
+    if info.get("septic") is False:
+        plan_["site"]["ugd"] = True
+    if not P.get("poly"):
+        placed, _n = site_items(plan_, bx0, bx1, by0, by1)
+        short = {"septic": "SEPTIC TANK", "soak": "SOAK PIT", "sump": "SUMP", "rwh": "RWH PIT"}
+        fills = {"septic": "#e0f2fe", "soak": "#ecfccb", "sump": "#cffafe", "rwh": "#dbeafe"}
+        for it in placed:
+            if it.get("round"):
+                d.arc(it["x"] + it["w"] / 2, it["y"] + it["d"] / 2, it["w"] / 2, 0, 360, "BUILDING")
+            else:
+                d.rect(it["x"], it["y"], it["w"], it["d"], "BUILDING", fills[it["kind"]])
+            d.text(it["x"] + it["w"] / 2, it["y"] + it["d"] / 2 - 0.3, short[it["kind"]], 0.55, layer="ROOMTEXT", bold=True, mask=True)
+        if plan_["site"].get("ugd"):
+            d.text(P["w"] / 2, by1 + max(prov["rear"], 1.0) / 2, "SEWAGE: CONNECTION TO UGD", 0.7, layer="ROOMTEXT", bold=True) if prov["rear"] > 2 else None
+    else:
+        fy = by0 / 2 if by0 > 3.5 else 2.4
+        for k_, (label, x) in enumerate((("RWH PIT", P["w"] - 2.4), ("SUMP", 2.6), ("SEPTIC TANK", 8.0))):
+            if label == "RWH PIT" and not info.get("rwh", True):
+                continue
+            d.arc(x, fy, 1.1, 0, 360, "OUTLINE")
+            d.text(x, fy + 1.5, label, 0.7, layer="MARK", mask=True)
     for gx in (0, P["w"]):
         for gy in (0, P["d"]):
             d.rect(gx - 0.35, gy - 0.35, 0.7, 0.7, "PLOT", "#111111", 0)
@@ -213,7 +226,8 @@ def approval_pdf(plan: dict, project: dict, info: dict, meta: dict, style: str =
     co = project.get("company") or {}
     navy = colors.HexColor("#0F2350")
     sched = schedule(plan)
-    chk = compliance(plan, info)
+    elev = front_elevation(plan)
+    chk = compliance(plan, info, getattr(elev, "top_ft", None))   # height = the one dimensioned on the elevation
     area = chk["area"]
     M, TB = 10 * mm, 170 * mm
     # frame
@@ -236,19 +250,37 @@ def approval_pdf(plan: dict, project: dict, info: dict, meta: dict, style: str =
         c.setStrokeColor(colors.black)
         tw = c.stringWidth(f"{title.upper()}  (SCALE {sc})", "Helvetica-Bold", 11)
         c.line(x + w / 2 - tw / 2, y + 4.5 * mm, x + w / 2 + tw / 2, y + 4.5 * mm)
+        import re as _re
+        _m = _re.match(r"1:(\d+)", str(sc))
+        if _m and int(_m.group(1)) > 0:   # graphic scale bar (1 m divisions) – valid at the printed scale
+            seg = 1000.0 / int(_m.group(1))
+            k = 5 if seg * 5 <= 45 else 3 if seg * 3 <= 45 else 2
+            bx, by = x + 5 * mm, y + 3.2 * mm
+            c.setLineWidth(0.4)
+            c.setStrokeColor(colors.black)
+            for i_ in range(k):
+                c.setFillColor(colors.black if i_ % 2 == 0 else colors.white)
+                c.rect(bx + i_ * seg * mm, by, seg * mm, 1.4 * mm, fill=1, stroke=1)
+            c.setFillColor(colors.black)
+            c.setFont("Helvetica", 6)
+            for i_ in range(k + 1):
+                c.drawCentredString(bx + i_ * seg * mm, by + 2.0 * mm, str(i_))
+            c.drawString(bx + k * seg * mm + 1.5 * mm, by + 0.1 * mm, "m")
 
     # drawing area: floor plans on top, site plan / elevation / section below
     ax0, ay0, aw, ah = M + 3 * mm, M + 3 * mm, tx - M - 6 * mm, H0 - 2 * M - 6 * mm
+    from ..design.addons import site_details, terrace_plan
     n = len(plan["levels"])
     top_h = ah * 0.52
-    pw_each = aw / n
-    for i in range(n):
-        panel(floor_plan(plan, i), ax0 + i * pw_each, ay0 + ah - top_h, pw_each - 2 * mm, top_h - 2 * mm, f"{plan['levels'][i]['name']} plan")
+    top_dw = [(floor_plan(plan, i), f"{plan['levels'][i]['name']} plan") for i in range(n)] + [(terrace_plan(plan), "Terrace plan")]
+    pw_each = aw / len(top_dw)
+    for i, (dwg, ttl) in enumerate(top_dw):
+        panel(dwg, ax0 + i * pw_each, ay0 + ah - top_h, pw_each - 2 * mm, top_h - 2 * mm, ttl)
     bh = ah - top_h - 2 * mm
-    widths = [0.36, 0.34, 0.30]
+    widths = [0.28, 0.24, 0.22, 0.26]
     xx = ax0
-    for dwg, ttl, wf in ((approval_site_plan(plan, info), "Site plan", widths[0]), (front_elevation(plan), "Front elevation", widths[1]),
-                         (section(plan), "Section A-A", widths[2])):
+    for dwg, ttl, wf in ((approval_site_plan(plan, info), "Site plan", widths[0]), (elev, "Front elevation", widths[1]),
+                         (section(plan), "Section A-A", widths[2]), (site_details(plan), "Septic / soak pit / RWH details", widths[3])):
         panel(dwg, xx, ay0, aw * wf - 2 * mm, bh, ttl)
         xx += aw * wf
 
@@ -318,6 +350,8 @@ def approval_pdf(plan: dict, project: dict, info: dict, meta: dict, style: str =
                  for u in r.get("units") or []]  # 1.19 unit-wise
     rows += [["Total built-up", f"{area['total_builtup_sqft']:,.0f}", f"{area['total_builtup_m2']:,.2f}"],
              ["FSI / coverage", f"{area['fsi']}", f"{area['coverage_pct']}%"]]
+    if area.get("parking"):
+        rows.append(["Parking provided", str(area["parking"]), ""])
     rows += [[f"Sheet roof – {rs['level']}", f"{rs['covered_sqft']:,.0f}", f"{rs['covered_sqft'] * FT_M ** 2:,.2f}"]
              for rs in area.get("roof_sheets") or []]  # 1.17
     y = table(tx + 3 * mm, y - 6 * mm, ["Particular", "sq ft", "sq m"], rows, [84 * mm, 38 * mm, 42 * mm])
@@ -386,7 +420,7 @@ def approval_pdf(plan: dict, project: dict, info: dict, meta: dict, style: str =
     c.setFont("Helvetica-Bold", 9)
     c.drawRightString(W0 - M - 4 * mm, M + 11 * mm, f"Drawing AP-01 · {size}")
     c.setFont("Helvetica", 7.5)
-    c.drawRightString(W0 - M - 4 * mm, M + 5.5 * mm, f"{project.get('code', '')} · v{meta.get('version', '')} · {meta.get('date', '')}")
+    c.drawRightString(W0 - M - 4 * mm, M + 5.5 * mm, f"{project.get('code', '')} · v{meta.get('version', '')}")
     if style == "cad":
         pass  # drawing panels already carry the CAD background; the sheet frame stays white for printing
     c.showPage()
@@ -400,6 +434,8 @@ def approval_dxf(plan: dict, info: dict, project: dict) -> bytes:
         raise NeedInfo(q)
     dw = [approval_site_plan(plan, info)] + [floor_plan(plan, i) for i in range(len(plan["levels"]))] + \
          [front_elevation(plan), section(plan), key_plan(plan, info)]
+    from ..design.addons import site_details, terrace_plan
+    dw += [terrace_plan(plan), site_details(plan)]
     return dwgs_dxf(dw, " ".join(_fmt_title(plan, info))[:200])
 
 

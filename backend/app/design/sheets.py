@@ -180,7 +180,8 @@ def building_height(plan: dict) -> float:
     n = len(plan["levels"])
     stair = any(r["type"] == "stair" for lv in plan["levels"] for r in lv["rooms"]) and n > 1
     from .roof import full_roof, top_height
-    base = PLINTH + n * H + (0 if full_roof(plan) else PARAPET + (HEADROOM - PARAPET if stair else 0))
+    # 1.28.1: same top as the drawn elevation (head-room slab, or parapet + coping) so the sheet and the setback table agree
+    base = PLINTH + n * H + (0 if full_roof(plan) else (HEADROOM + SLAB if stair else PARAPET + 0.3))
     return max(base, top_height(plan))  # 1.17: a sheet roof ridge can be the highest point
 
 
@@ -359,7 +360,6 @@ def _furniture(d: Dwg, r: dict):
         d.rect(cx, cy, cw, cl, F)
         d.rect(cx + 0.6, cy + 3.0, cw - 1.2, 3.0, F)
         d.rect(cx + 0.6, cy + 8.0, cw - 1.2, 2.5, F)
-        d.text(cx + cw / 2, cy + cl / 2 - 0.3, "CAR", 0.6, layer="FURNITURE")
     elif t == "pooja" and w >= 3:
         d.rect(x + w / 2 - 0.9, y + h - 1.4, 1.8, 1.0, F)
 
@@ -509,6 +509,7 @@ def floor_plan(plan: dict, li: int) -> Dwg:
                 d.line(w["x1"] - t, min(w["y1"], w["y2"]), w["x1"] - t, max(w["y1"], w["y2"]), "PARAPET")
                 d.line(w["x1"] + t, min(w["y1"], w["y2"]), w["x1"] + t, max(w["y1"], w["y2"]), "PARAPET")
     rooms = {r["id"]: r for r in lv["rooms"]}
+    mark_pts: list[tuple[float, float, float]] = []   # 1.28.1: (x, y, half-width) of every opening mark, so room labels keep clear
     for o in ops:
         win = o["type"] in ("window", "vent")
         horiz = o["y1"] == o["y2"]
@@ -545,6 +546,7 @@ def floor_plan(plan: dict, li: int) -> Dwg:
             else:
                 tx, ty = o["x1"] + (1.2 if (rooms.get(o["room"]) or {"x": 0})["x"] >= o["x1"] - 0.01 else -1.2), (y0 + y1) / 2
             d.text(tx, ty, o["mark"], 0.6, layer="MARK")
+            mark_pts.append((tx, ty, len(str(o["mark"])) * 0.6 * 0.58 / 2 + 0.2))
     for r in lv["rooms"]:
         cx, cy = r["x"] + r["w"] / 2, r["y"] + r["d"] / 2
         m = min(r["w"], r["d"])
@@ -553,6 +555,15 @@ def floor_plan(plan: dict, li: int) -> Dwg:
             cy = r["y"] + 1.8  # keep the label clear of the bed
         if r["type"] == "stair":
             cx = r["x"] + r["w"] * 0.72
+        _hw = len(r["name"]) * fs * 0.58 / 2 + 0.3
+        _y0 = cy
+        for _dy in (0, 1.4, -1.4, 2.8, -2.8, 4.2, -4.2):   # move the label up / down until no opening mark touches it
+            _cy = _y0 + _dy
+            if _cy - fs - 0.3 < r["y"] + 0.3 or _cy + fs + 0.6 > r["y"] + r["d"] - 0.3:
+                continue
+            if not any(abs(px - cx) < _hw + hw_ and (_cy - fs - 0.3) < py + 0.8 and (_cy + fs + 0.6) > py - 0.2 for px, py, hw_ in mark_pts):
+                cy = _cy
+                break
         d.text(cx, cy + 0.15, r["name"].upper(), fs, layer="ROOMTEXT", bold=True, mask=True)
         d.text(cx, cy - fs - 0.05, f"{ft_in(r['w'])} X {ft_in(r['d'])}", fs * 0.85, layer="ROOMTEXT", mask=True)
         if r.get("unit") and r["type"] == "hall":  # 1.19: which house this is
@@ -1010,6 +1021,7 @@ def front_elevation(plan: dict) -> Dwg:
         d.text(ex + ew / 2, roof + 4.0, "EXTERNAL STAIR", 0.5, layer="DIM", bold=True)
     d.level(tx1 + 1.5 + ro, roof, f"+{roof * FT_M:.2f} m  {'EAVE (SHEET ROOF)' if no_top_slab else 'TERRACE'}")
     d.level(gx1 + 1.5 + ro, 0, "±0.00 m  G.L.")
+    d.top_ft = top
     d.dim_v(gx0 - 3.0 - lo, 0, top, f"{top * FT_M:.2f} m", ext_from=gx0 - 0.5)
     for i in range(n):
         d.dim_v(gx0 - 1.5 - lo, zs[i], zs[i + 1], ft_in(zs[i + 1] - zs[i]))
@@ -1073,7 +1085,16 @@ def section(plan: dict) -> Dwg:
                 d.rect(w["y1"] - t / 2, z0, t, hz, "WALL", "#3f3f46", 0)
         for r in cut:
             cy = r["y"] + r["d"] / 2
-            d.text(cy, z0 + 3.2, r["name"].upper(), 0.65, layer="ROOMTEXT", bold=True, mask=True)
+            _nm = r["name"].upper()
+            _fs = 1.0
+            _lines = [_nm]
+            if len(_nm) * _fs * 0.58 > r["d"] - 0.5 and " " in _nm:      # 1.28.1: wrap a long name on two lines
+                _w = _nm.split()
+                _k = max(1, len(_w) // 2)
+                _lines = [" ".join(_w[:_k]), " ".join(_w[_k:])]
+            _fs = max(0.55, min(_fs, (r["d"] - 0.6) / (max(len(t_) for t_ in _lines) * 0.58)))
+            for _li, _t in enumerate(_lines):
+                d.text(cy, z0 + 3.6 - _li * (_fs + 0.5), _t, _fs, layer="ROOMTEXT", bold=True, mask=True)
             if r["type"] == "stair" and i < n - 1:
                 steps = max(1, int((z1 - z0) / 0.5))  # 6" risers
                 run = (r["d"] - 1.0) / steps
@@ -1100,7 +1121,7 @@ def section(plan: dict) -> Dwg:
             d.rect(st["y"] + st["d"] - 0.5, roof, 0.5, HEADROOM, "WALL", "#3f3f46", 0)
             if not sheet_mumty:
                 d.rect(st["y"] - 0.5, roof + HEADROOM, st["d"] + 1.0, SLAB, "SLAB", "#52525b")
-            d.text(st["y"] + st["d"] / 2, roof + HEADROOM / 2, "HEAD ROOM", 0.55, layer="DIM")
+            d.text(st["y"] + st["d"] / 2, roof + HEADROOM / 2, "HEAD ROOM", min(0.9, max(0.55, (st["d"] - 0.8) / 5.5)), layer="ROOMTEXT", bold=True, mask=True)
     draw_side(d, plan, "section")  # 1.17 sheet roofs (truss shown where the section cuts it)
     d.level(gy1 + 1.5, roof, f"+{roof * FT_M:.2f} m  {'EAVE (SHEET ROOF)' if no_top_slab else 'TERRACE'}")
     d.level(gy1 + 1.5, 0, "±0.00 m  G.L.")
