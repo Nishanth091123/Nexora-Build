@@ -16,8 +16,10 @@ FACINGS = {
     "north-west": ["north west", "northwest", "north-west", "nw facing", "vadakku merku"],
     "south-east": ["south east", "southeast", "south-east", "se facing", "therku kizhakku"],
     "south-west": ["south west", "southwest", "south-west", "sw facing", "therku merku"],
-    "east": ["east", "kizhakku", "கிழக்கு"], "west": ["west", "merku", "மேற்கு"],
-    "north": ["north", "vadakku", "வடக்கு"], "south": ["south", "therku", "தெற்கு"],
+    "east": ["east", "kizhakku", "kilakku", "keezhakku", "keelakku", "கிழக்கு", "e facing", "e-facing"],
+    "west": ["west", "merku", "merkku", "மேற்கு", "w facing", "w-facing"],
+    "north": ["north", "vadakku", "vadakkku", "வடக்கு", "n facing", "n-facing"],
+    "south": ["south", "therku", "thekku", "therkku", "தெற்கு", "s facing", "s-facing"],
 }
 
 
@@ -34,15 +36,143 @@ def _num(s: str) -> float | None:
 NUM = r"(\d+(?:\.\d+)?|one|two|three|four|five|six|single|oru|ore|onnu|rendu|irandu|moonu|munu|naalu|nalu|anju|aaru|ஒரு|ஒன்னு|ஒண்ணு|ஒன்று|ரெண்டு|இரண்டு|மூணு|மூன்று|நாலு|நான்கு|அஞ்சு|ஐந்து)"
 
 
+TA_TENS = {"பத்து": 10, "இருபது": 20, "இருபத்தைந்து": 25, "முப்பது": 30, "முப்பத்தைந்து": 35, "நாற்பது": 40,
+           "நாற்பத்தைந்து": 45, "ஐம்பது": 50, "அறுபது": 60, "எழுபது": 70, "எண்பது": 80, "தொண்ணூறு": 90, "நூறு": 100,
+           "muppathu": 30, "muppadhu": 30, "muppathi": 30, "nalupathu": 40, "naarpathu": 40, "narpathu": 40,
+           "irupathu": 20, "irubathu": 20, "irupathi": 20, "aimbathu": 50, "anjupathu": 50, "arupathu": 60,
+           "ezhupathu": 70, "nootru": 100, "pathu": 10}
+TA_NUM = {"ஒன்று": 1, "ஒரு": 1, "இரண்டு": 2, "ரெண்டு": 2, "மூன்று": 3, "மூணு": 3, "நான்கு": 4, "நாலு": 4,
+          "ஐந்து": 5, "அஞ்சு": 5, "ஆறு": 6}
+
+
+def _pre(t: str) -> str:
+    """Normalise Tamil words / separators so one set of rules reads them (all text is already lower-case)."""
+    for w, v in sorted(TA_TENS.items(), key=lambda kv: -len(kv[0])):
+        t = re.sub(r"(?<![a-z\u0b80-\u0bff])" + re.escape(w) + r"(?=கு|க்கு|\b|\s|$)", f" {v} ", t)
+    t = re.sub(r"(\d+)\s*(?:க்கு|ku|ke)\s*(\d+)", r"\1x\2", t)
+    t = re.sub(r"(\d+)\s*'\s*(\d+)\s*(?:\"|”|in\b)", lambda m: f"{float(m.group(1)) + float(m.group(2)) / 12:g}", t)
+    t = re.sub(r"அடி(?:யில்|ல|யிலான)?", " ft ", t)
+    t = re.sub(r"ரோட்டு|ரோடு|ரோட்|சாலை", " road ", t)
+    t = re.sub(r"பெட்\s*ரூம்(?:கள்)?|படுக்கை\s*அறை(?:கள்)?|படுக்கையறை", " bedroom ", t)
+    for w, v in TA_NUM.items():
+        t = re.sub(w + r"\s*மாடி", f" g+{v} ", t)
+    # "frontage 30 depth 40" / "depth 40 frontage 30" / "width 30 length 40"
+    if not re.search(r"\d\s*(?:x|by)\s*\d", t):
+        fr = re.search(r"(?:frontage|front|width|wide)\D{0,10}?(\d+(?:\.\d+)?)", t)
+        dp = re.search(r"(?:depth|length|deep|long)\D{0,10}?(\d+(?:\.\d+)?)", t)
+        if fr and dp:
+            t = t + f" {fr.group(1)}x{dp.group(1)} "
+        else:
+            t = re.sub(r"(?<![\d.])(\d{2,3})\s*[-/]\s*(\d{2,3})(?![\d])", r"\1x\2", t)
+    if not re.search(r"\d\s*(?:x|by)\s*\d", t):   # "30 40 east facing …" – a bare pair of sizes
+        t = re.sub(r"(?:^|\s)(\d{2,3})\s+(\d{2,3})(?![\d.]|\s*(?:ft|feet|foot|'|m\b|sq|cent|lakh|l\b|k\b|%))", r" \1x\2", t, count=1)
+    return t
+
+
+_POS_WORDS = {"front": "front", "முன்": "front", "முன்னாடி": "front", "munnadi": "front", "rear": "rear", "back": "rear", "பின்": "rear",
+              "பின்னாடி": "rear", "pinnadi": "rear", "centre": "centre", "center": "centre", "middle": "centre", "நடு": "centre",
+              "நடுவுல": "centre", "நடுவில்": "centre", "naduvula": "centre", "nadu": "centre", "left": "left", "இடது": "left", "idathu": "left",
+              "right": "right", "வலது": "right", "valathu": "right", "nadula": "centre", "nadulaa": "centre", "munne": "front", "pinne": "rear", "pinnadiyil": "rear", "munnadiyil": "front"}
+_BLD = r"(?:building|house|home|construction|veedu|kattidam|kattadam|கட்டிடம்|வீடு|கட்டடம்)"
+
+
+def _big_plot(t: str, d: dict, understood: list) -> None:
+    """Plot in cent, building size smaller than the plot, where it sits, setbacks off, layout options, external works."""
+    num = r"(\d+(?:\.\d+)?)"
+    u = r"(?:\s*(ft|feet|foot|'|mtrs?|meters?|metres?|m)(?![a-z]))?"
+    tt = t
+    m = (re.search(_BLD + r"\s*(?:size|of|is|:|=)?\s*" + num + r"\s*(?:x|by)\s*" + num + u, tt)
+         or re.search(num + r"\s*(?:x|by)\s*" + num + u + r"\s*" + _BLD + r"(?![a-z])", tt))
+    if m:
+        g = m.groups()
+        a, b = float(g[0]), float(g[1])
+        unit = g[2] or "ft"
+        if unit.startswith("m") and unit != "ft":
+            a, b = a / 0.3048, b / 0.3048
+        d["building_w_ft"], d["building_d_ft"] = round(a, 2), round(b, 2)
+        understood.append(f"Building {a:g} × {b:g} ft (separate from the plot)")
+        tt = tt[:m.start()] + " building " + tt[m.end():]
+    m = re.search(num + r"\s*(?:cents?|sents?|சென்ட்?|சென்டு)(?![a-z])", tt)
+    if m:
+        c = float(m.group(1))
+        d["plot_cent"] = c
+        understood.append(f"Plot {c:g} cent (≈ {c * 435.6:,.0f} sq ft)")
+        tt = tt[:m.start()] + " " + tt[m.end():]
+    if re.search(r"(?:no|without|skip|zero)\s*set\s*-?\s*backs?|set\s*-?\s*backs?\s*(?:vendam|venda|vendaam|venam|illa|off|not\s*(?:needed|required|applied))|செட்\s*பேக்\s*(?:வேண்டாம்|வேணாம்|இல்லை)", tt):
+        d["setbacks_off"] = True
+        understood.append("Setbacks OFF for this drawing")
+    pm = re.search(_BLD + r"\s*(?:position|placed?|should\s*be|vara\s*num|irukanum)?\s*(?:in|at|on|towards|to)?\s*(?:the)?\s*((?:munnadiyil|pinnadiyil|முன்னாடி|பின்னாடி|naduvula|நடுவில்|nadulaa|munnadi|pinnadi|centre|center|middle|நடுவுல|nadula|front|right|munne|pinne|rear|back|left|முன்|பின்|இடது|வலது)(?:\s*(?:and|&|,|-)?\s*(?:munnadiyil|pinnadiyil|முன்னாடி|பின்னாடி|naduvula|நடுவில்|nadulaa|munnadi|pinnadi|centre|center|middle|நடுவுல|nadula|front|right|munne|pinne|rear|back|left|முன்|பின்|இடது|வலது))?)(?![a-z])", tt) \
+        or re.search(r"((?:munnadiyil|pinnadiyil|முன்னாடி|பின்னாடி|naduvula|நடுவில்|nadulaa|munnadi|pinnadi|centre|center|middle|நடுவுல|nadula|front|right|munne|pinne|rear|back|left|முன்|பின்|இடது|வலது)(?:\s*(?:and|&|,|-)?\s*(?:front|rear|back|centre|center|middle|left|right))?)\s*(?:side\s*)?(?:la|ல்|il|-?ல)?\s*" + _BLD + r"\s*(?:vara|varanum|irukanum|place|position|kattu)", tt)
+    if not pm and d.get("building_w_ft"):
+        pm = re.search(r"(?:\bin\b|\bat\b|\bon\b|\btowards?\b)\s*(?:the\s+)?((?:" + "|".join(_POS_WORDS) + r")(?:\s*(?:and|&|,|-)?\s*(?:" + "|".join(_POS_WORDS) + r"))?)(?![a-z])(?!\s*(?:elevation|view|yard|road|side\s*road))", tt)
+    if pm and (d.get("building_w_ft") or d.get("plot_cent") or d.get("plot_w_ft") or True):
+        words = [_POS_WORDS[w] for w in re.findall(r"[a-zA-Z\u0b80-\u0bff]+", pm.group(1)) if w in _POS_WORDS]
+        pos = {}
+        for w in words:
+            if w in ("left", "right"):
+                pos["x"] = w
+            elif w in ("front", "rear"):
+                pos["y"] = w
+        if "centre" in words:   # "centre" fills whichever axis was not named
+            if "x" not in pos:
+                pos["x"] = "centre"
+            if "y" not in pos:
+                pos["y"] = "centre" if "x" in pos and not any(w in ("front", "rear") for w in words) else pos.get("y", "centre")
+        if pos:
+            pos.setdefault("x", "centre")
+            pos.setdefault("y", "front")
+        if pos:
+            d["building_pos"] = pos
+            understood.append(f"Building position: {pos['y']} · {pos['x']}")
+    m = re.search(r"(?<!\d)([2-5])\s*(?:options?|layouts?|plans?|models?|designs?|variations?|alternatives?|விருப்பம்|மாடல்)(?![a-z])", tt)
+    if m:
+        d["options_n"] = int(m.group(1))
+        understood.append(f"{m.group(1)} layout options")
+    ext = {}
+    for key, pat in (("compound_wall", r"compound\s*wall|காம்பவுண்ட்\s*வால்|boundary\s*wall"), ("gate", r"\bgate\b|கேட்"),
+                     ("driveway", r"drive\s*way|driveway")):
+        mm = re.search(pat, tt)
+        if mm:
+            before, after = tt[max(0, mm.start() - 9): mm.start()], tt[mm.end(): mm.end() + 14]
+            ext[key] = not (re.search(r"\b(?:no|without)\s*$", before) or re.search(r"^\s*(?:vendam|venda|vendaam|venam|illa|வேண்டாம்|வேணாம்)", after))
+    if ext:
+        d["site_ext"] = ext
+        understood.append("External works: " + ", ".join(f"{k.replace('_', ' ')} {'yes' if v else 'no'}" for k, v in ext.items()))
+    d["_t_clean"] = tt
+
+
+def _extras(d: dict) -> dict:
+    """1.28 keys passed to the layout engine (only when asked)."""
+    out = {}
+    if d.get("building_w_ft") and d.get("building_d_ft"):
+        out["building_w_ft"], out["building_d_ft"] = d["building_w_ft"], d["building_d_ft"]
+    if d.get("building_pos"):
+        out["building_pos"] = d["building_pos"]
+    if d.get("setbacks_off"):
+        out["setbacks_off"] = True
+    if d.get("options_n"):
+        out["options_n"] = d["options_n"]
+    if d.get("site_ext"):
+        out["site_ext"] = d["site_ext"]
+    if d.get("plot_cent"):
+        out["plot_cent"] = d["plot_cent"]
+    return out
+
+
 def parse(text: str, defaults: dict | None = None) -> dict:
     """Return {"requirements": {...}, "questions": [...], "understood": [...]}."""
     d = dict(defaults or {})
     t = " " + (text or "").lower().replace("×", "x").replace("*", "x") + " "
+    t = _pre(re.sub(r"\s+", " ", t))
     t = re.sub(r"\s+", " ", t)
     understood, questions = [], []
 
+    # 1.28 large plot / building size & position / setbacks off / options / external works
+    _big_plot(t, d, understood)
+    t = d.pop("_t_clean", t)
+
     # plot size
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:ft|feet|')?\s*(?:x|by)\s*(\d+(?:\.\d+)?)\s*(ft|feet|'|m|mtr|meter|metre|meters|metres)?", t)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:ft|feet|foot|')?\s*(?:x|by)\s*(\d+(?:\.\d+)?)\s*(?:(ft|feet|foot|'|mtrs?|meters?|metres?|m)(?![a-z]))?", t)
     if m:
         a, b = float(m.group(1)), float(m.group(2))
         unit = m.group(3) or "ft"
@@ -53,7 +183,12 @@ def parse(text: str, defaults: dict | None = None) -> dict:
             understood.append(f"Plot {a:g} × {b:g} ft (first = road frontage)")
         d["plot_w_ft"], d["plot_d_ft"] = round(a, 2), round(b, 2)
     if not d.get("plot_w_ft") or not d.get("plot_d_ft"):
-        questions.append("What is the plot size? (frontage × depth, e.g. 30 × 40 ft)")
+        questions.append((f"The plot is {d['plot_cent']:g} cent (≈ {d['plot_cent'] * 435.6:,.0f} sq ft). What are its frontage × depth in feet? "
+                          "(e.g. 60 × 145 ft)") if d.get("plot_cent") else "What is the plot size? (frontage × depth, e.g. 30 × 40 ft)")
+    if d.get("building_w_ft") and d.get("plot_w_ft") and d.get("plot_d_ft") and not d.get("building_pos") and \
+            (d["plot_w_ft"] - d["building_w_ft"] > 6 or d["plot_d_ft"] - d["building_d_ft"] > 6):
+        questions.append("Where should the building sit on the plot? Front / Centre / Rear, and Left / Centre / Right "
+                         "(e.g. front centre, or left rear).")
 
     # facing
     for key, words in FACINGS.items():
@@ -65,8 +200,8 @@ def parse(text: str, defaults: dict | None = None) -> dict:
         questions.append("Which side is the road (plot facing)? East / West / North / South")
 
     # road width
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(ft|feet|'|m|mtr|meter|metre)s?\s*(?:wide\s*)?road", t) or \
-        re.search(r"road\s*(?:width)?\s*(?:is|of|:)?\s*(\d+(?:\.\d+)?)\s*(ft|feet|'|m|mtr|meter|metre)?", t)
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(ft|feets?|feet|foot|'|mtrs?|meters?|metres?|m)(?![a-z])\s*(?:wide\s*)?road", t) or \
+        re.search(r"road\s*(?:width)?\s*(?:is|of|:|=)?\s*(\d+(?:\.\d+)?)\s*(?:(ft|feets?|feet|foot|'|mtrs?|meters?|metres?|m)(?![a-z]))?", t)
     if m:
         v = float(m.group(1))
         unit = (m.group(2) or "ft")
@@ -78,12 +213,22 @@ def parse(text: str, defaults: dict | None = None) -> dict:
 
     # floors
     floors = None
-    m = re.search(r"(?:g|ground)\s*\+\s*(\d)", t)
+    m = re.search(r"(?:\bg|ground)\s*(?:\+|plus)\s*(\d)", t)
     if m:
         floors = int(m.group(1)) + 1
-    elif re.search(r"\bduplex\b", t):
+    elif re.search(r"\bduplex\b|double\s*(?:floor|storey|story)|\bgf\s*\+\s*ff\b", t):
+        floors = 2
+    elif re.search(r"triple\s*(?:floor|storey|story)", t):
+        floors = 3
+    elif (mf := re.search(NUM + r"\s*(?:floors?|storey|storeys|story|stories|levels?)\b", t)) and 1 <= (_num(mf.group(1)) or 0) <= 6 and not re.search(r"(?:first|second|ground|each|per|every)\s*$", t[:mf.start()]):
+        floors = int(_num(mf.group(1)))
+    elif re.search(r"(?:second|2nd)\s*floor|\bsf\b", t):
+        floors = 3
+    elif re.search(r"(?:first|1st)\s*floor|ground\s*(?:and|&|\+)\s*first|\bff\b|upper\s*floor|upstairs", t):
         floors = 2
     elif re.search(r"(ground\s*floor\s*(?:only|mattum|mattume|matum|மட்டும்)|single floor|single storey|single story|only ground|\bg\s*only\b|\bg\s*(?:mattum|மட்டும்)|கிரவுண்ட்\s*(?:ஃப்ளோர்|ப்ளோர்)?\s*மட்டும்|தரை\s*தளம்\s*மட்டும்)", t):
+        floors = 1
+    if not floors and re.search(r"ground\s*floor|\bgf\b|\bg\s*floor|தரை\s*தளம்|கிரவுண்ட்", t):
         floors = 1
     m2 = re.search(r"stilt\s*\+\s*(\d)", t)
     if m2:
@@ -142,7 +287,7 @@ def parse(text: str, defaults: dict | None = None) -> dict:
         understood.append("Staircase (kept even on a ground-floor-only plan)")
 
     # extras
-    if not fw and re.search(r"car\s*(parking|park)?|car\b", t):
+    if not fw and re.search(r"car\s*(parking|park)?|car\b", t) and not re.search(r"(?:no|without)\s+car\b|car\s*(?:parking\s*)?(?:vendam|venda|vendaam|venam|illa|வேண்டாம்|வேணாம்)", t):
         d["parking_car"] = True
         understood.append("Car parking")
         d.setdefault("_explicit", []).append("parking_car")
@@ -150,7 +295,7 @@ def parse(text: str, defaults: dict | None = None) -> dict:
         d["parking_bike"] = True
         understood.append("Two-wheeler parking")
         d.setdefault("_explicit", []).append("parking_bike")
-    if re.search(r"pooja|puja|prayer|பூஜை", t):
+    if re.search(r"pooja|puja|prayer|பூஜை", t) and not re.search(r"(?:no|without)\s+(?:pooja|puja|prayer)|(?:pooja|puja|பூஜை)(?:\s*room|\s*அறை)?\s*(?:vendam|venda|vendaam|venam|illa|வேண்டாம்|வேணாம்)", t):
         d["pooja"] = True
         understood.append("Pooja room")
         d.setdefault("_explicit", []).append("pooja")
@@ -178,9 +323,16 @@ def _bedrooms(t: str, d: dict, understood: list, questions: list):
         bed = _num(m.group(1))
         d.setdefault("hall", True)
         d.setdefault("kitchen", True)
-    m = re.search(NUM + r"\s*(?:bed\s*rooms?|bedrooms?|beds?\b|br\b|படுக்கை)", t)
+    m = re.search(NUM + r"\s*(?:bed\s*rooms?|bedrooms?|beds?\b|br\b|படுக்கை)", t) or \
+        re.search(r"bed\s*rooms?\s*[:=-]\s*" + NUM, t)
     if m:
         bed = _num(m.group(1))
+    mm = re.search(NUM + r"\s*master\s*(?:bed\s*rooms?)?\s*(?:\+|and|&|plus|,)?\s*" + NUM + r"\s*(?:other\s*|more\s*)?bed\s*rooms?", t)
+    mm2 = re.search(r"master\s*(?:bed\s*rooms?)?\s*(?:\+|and|&|plus)\s*" + NUM + r"\s*(?:other\s*|more\s*)?bed\s*rooms?", t)
+    if mm and _num(mm.group(1)) is not None and _num(mm.group(2)) is not None:
+        bed = _num(mm.group(1)) + _num(mm.group(2))
+    elif mm2 and _num(mm2.group(1)) is not None:
+        bed = _num(mm2.group(1)) + 1
     if bed is not None:
         d["bedrooms"] = int(bed)
         understood.append(f"{int(bed)} bedroom{'s' if bed != 1 else ''}")
@@ -205,6 +357,7 @@ def build_requirements(d: dict) -> dict:
             "corner": bool(d.get("corner")), "side_road_width_m": d.get("side_road_width_m"),
             "floor_height_ft": float(d.get("floor_height_ft") or 10), "stilt": bool(d.get("stilt")),
             "staircase": len(levels) > 1, "levels": levels, "floor_specs": d["floor_specs"],
+            **_extras(d),
             "room_sizes": d.get("room_sizes") or {}, "explicit": list(dict.fromkeys(d.get("_explicit", []))),
             "assumptions": list(d.get("_notes", [])) + ["Toilets per house: 1 BHK = 1 common, 2 BHK = 1 attached + 1 common, "
                                                         "3 BHK = 2 attached + 1 common – change them in the table."],
@@ -291,7 +444,7 @@ def build_requirements(d: dict) -> dict:
         "floor_height_ft": float(d.get("floor_height_ft") or 10), "stilt": stilt,
         "staircase": (n > 1 or bool(d.get("staircase", True))) and not (d.get("external_stair") and n == 1), "levels": levels,
         "staircase_asked": bool(d.get("staircase_asked")) and not (d.get("external_stair") and n == 1),
-        "external_stair": bool(d.get("external_stair")) and n == 1, "ugd": bool(d.get("ugd")),
+        "external_stair": bool(d.get("external_stair")) and n == 1, "ugd": bool(d.get("ugd")), **_extras(d),
         "room_sizes": d.get("room_sizes") or {}, "explicit": list(dict.fromkeys(d.get("_explicit", []))),
         "assumptions": list(dict.fromkeys(d.get("_notes", []))),
     }
@@ -433,6 +586,9 @@ def floorwise(t: str, d: dict, understood: list, questions: list) -> bool:
             sp = {**specs[sp["same_as"]], **{k: v for k, v in sp.items() if k != "same_as"}}
             sp.pop("parking_car", None)
         specs[idx] = sp
+    if not any(sp.get(k) for sp in specs.values() for k in ("bedrooms", "units", "parking_car", "terrace_only", "stair_inside", "pooja", "home")) \
+            and re.search(NUM + r"\s*(?:bhk|bed\s*rooms?|bedrooms?)", t):
+        return False   # "2 BHK ground floor and first floor": a count for the whole house, not a floor-by-floor list
     if -1 in specs or d.get("stilt"):
         d["stilt"] = True
         if 0 not in specs and any(i >= 1 for i in specs):  # Stilt + 2: the floor above the stilt is called "first floor"

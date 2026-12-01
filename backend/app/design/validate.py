@@ -127,7 +127,7 @@ def check(plan: dict) -> dict:
     plot, bld = plan.get("plot") or {}, plan.get("building") or {}
     if plot and bld:
         rear = plot["d"] - bld["y"] - bld["d"]
-        if rear < 3.2:
+        if rear < 3.2 and not (plan.get('setbacks') or {}).get('off'):
             soft.append(f"Rear gap is only {max(rear, 0):.1f} ft – check the rear setback with the local body "
                         f"(or reduce the depth / drop a room).")
         if bld["x"] < 0 or bld["x"] + bld["w"] > plot["w"] + EPS or bld["y"] < 0:

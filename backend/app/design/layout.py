@@ -58,6 +58,7 @@ def r2(v: float) -> float:
 
 SPINE_FRAC = 0.0  # ground floor made at least this share of the buildable depth (upper floors reuse it)
 COMPACT_K = None  # 1.27.1: compact (no-passage) generator variant for small single-floor plots
+COLLECT = None  # 1.28: a list = collect EVERY plan that passes the checks (layout options) instead of returning the first
 SPINE_K = None  # 1.24.2: None = row-zoning generator, 0..n = spine generator variant
 TIGHT = False  # 1.24: compact attached toilet (4 ft) + slightly smaller bedroom minimum, used before dropping a toilet
 
@@ -939,6 +940,9 @@ def _pipeline(req: dict, orig: dict, adjust: bool):
                 "through the kitchen. To avoid it: widen the plot, drop the car parking, make it G+1, or ask for fewer rooms."]
         out["notes"] = list(out.get("notes") or []) + ["⚠ " + x for x in res["soft"]]
         out["checks"] = {"passed": True, "soft": res["soft"]}
+        if COLLECT is not None:
+            COLLECT.append(out)
+            return None
         return out
 
     # 0. compact engine (1.27.1): single floor, no passage at all – rooms open from the hall / dining
@@ -1101,7 +1105,30 @@ def _generate(req: dict, _probe: bool = False) -> dict:
         sb["notes"] = list(sb.get("notes") or []) + [
             f"Irregular plot ({len(poly)} sides, {pinfo['area_sqft']:g} sq ft): setbacks kept from every side; the house is the "
             f"largest rectangle that fits ({bb['w']:g}' × {bb['d']:g}'). Left-over corners → garden / parking / sump."]
-    b = sb["buildable"]
+    sb_off = bool(req.get("setbacks_off"))   # 1.28: this drawing only – building may use the whole plot
+    if sb_off:
+        pw_, pd_ = float(req["plot_w_ft"]), float(req["plot_d_ft"])
+        sb = {**sb, "off": True, "ft_rule": sb.get("ft"), "m": {k: 0.0 for k in ("front", "rear", "left", "right")},
+              "ft": {k: 0.0 for k in ("front", "rear", "left", "right")}, "notes": [],
+              "buildable": {"x": 0.0, "y": 0.0, "w": pw_, "d": pd_}}
+        if poly:
+            sb["buildable"] = {k: bb[k] for k in ("x", "y", "w", "d")}
+    b = dict(sb["buildable"])
+    bsz = (req.get("building_w_ft"), req.get("building_d_ft"))
+    if bsz[0] and bsz[1] and not poly:   # 1.28 building smaller than the plot: size + position on the plot
+        want_w, want_d = float(bsz[0]), float(bsz[1])
+        if want_w > b["w"] + 1e-6 or want_d > b["d"] + 1e-6:
+            raise LayoutError([f"A {want_w:g} × {want_d:g} ft building does not fit the {'plot' if sb_off else 'area left after the setbacks'} "
+                               f"({b['w']:g} × {b['d']:g} ft). Reduce the building size or the setbacks."])
+        pos = req.get("building_pos") or {}
+        if isinstance(pos, str):
+            pos = {"x": pos, "y": pos}
+        px_, py_ = str(pos.get("x") or "centre"), str(pos.get("y") or "front")
+        # the road side is y = 0 (front); x runs along the road, left as seen from the road
+        x0 = {"left": b["x"], "right": b["x"] + b["w"] - want_w}.get(px_, b["x"] + (b["w"] - want_w) / 2)
+        y0 = {"rear": b["y"] + b["d"] - want_d, "back": b["y"] + b["d"] - want_d,
+              "centre": b["y"] + (b["d"] - want_d) / 2, "center": b["y"] + (b["d"] - want_d) / 2}.get(py_, b["y"])
+        b = {"x": r2(x0), "y": r2(y0), "w": want_w, "d": want_d}
     bw, bd = math.floor(b["w"] * 4) / 4, math.floor(b["d"] * 4) / 4  # snap to 3" grid, never into setbacks
     comp = compass(req["facing"])
     multi = (n > 1 and req.get("staircase", True)) or bool(req.get("staircase_asked"))
@@ -1161,6 +1188,14 @@ def _generate(req: dict, _probe: bool = False) -> dict:
         "levels": out_levels, "notes": notes,
         "requirements": {**req, "levels": levels},
     }
+    ext_ = req.get("site_ext") or {}
+    if ext_ or float(req["plot_w_ft"]) * float(req["plot_d_ft"]) > 1.6 * bw * bd:   # 1.28 big yard: gate / driveway / optional works
+        st_ = dict(plan.get("site") or {"sump": True, "rwh": True, "gate": True})
+        st_.update({k: bool(v) for k, v in ext_.items()})
+        st_.setdefault("gate", True)
+        if float(req["plot_w_ft"]) * float(req["plot_d_ft"]) > 1.6 * bw * bd and "driveway" not in ext_:
+            st_["driveway"] = True    # drawn on a big plot; it is an optional external work in the estimate
+        plan["site"] = st_
     if req.get("ugd"):   # 1.27.7 sewer connection instead of a septic tank on the site plan
         plan["site"] = {"ugd": True, "sump": True, "rwh": True, "gate": True}
     if req.get("external_stair") and n == 1:   # 1.27.4: staircase outside the building (to the terrace)

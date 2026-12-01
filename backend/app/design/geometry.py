@@ -604,6 +604,12 @@ def estimate_inputs(plan: dict, base: dict | None = None) -> dict:
         from .plot import info as poly_info
         per = poly_info([tuple(p) for p in plan["plot"]["poly"]])["perimeter_ft"]
         inp["compound_wall_length_m"] = round(per * 0.3048 - 3.6, 2)
+    st_ = plan.get("site") or {}   # 1.28 optional external works: OFF unless the owner switched them on
+    inp["compound_wall"] = bool(st_.get("compound_wall")) or bool((base or {}).get("compound_wall"))
+    inp["gate"] = (bool(st_.get("compound_wall")) and bool(st_.get("gate", True))) or bool((base or {}).get("gate"))
+    if st_.get("compound_wall") and not plan["plot"].get("poly"):
+        per_ = 2 * (plan["plot"]["w"] + plan["plot"]["d"])
+        inp["compound_wall_length_m"] = round(per_ * 0.3048 - 3.6, 2)
     if len(lv) > 1:  # 1.18 designed staircase
         try:
             from .stair import estimate_row

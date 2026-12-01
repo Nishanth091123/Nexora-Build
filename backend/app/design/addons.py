@@ -183,3 +183,139 @@ def calc_lines(res: dict) -> list[dict]:
             "ok": bool(cap >= c["Pu_kn"] and Pf / (B * B) <= sbc + 1e-6 and ast_p + 1e-6 >= ast_r),
         })
     return rows
+
+
+# ------------------------------------------------------------------ 1.28 approval-set sheets: terrace plan + septic / soak pit / RWH details
+def _top_extent(plan: dict):
+    lv = plan["levels"][-1]
+    rs = [r for r in lv["rooms"] if r["type"] not in ("terrace_void",)]
+    x0, x1 = min(r["x"] for r in rs), max(r["x"] + r["w"] for r in rs)
+    y0, y1 = min(r["y"] for r in rs), max(r["y"] + r["d"] for r in rs)
+    fill = sum(r["w"] * r["d"] for r in rs) / max((x1 - x0) * (y1 - y0), 1e-6)
+    return lv, rs, x0, x1, y0, y1, fill
+
+
+def _arrow(d, x1, y1, x2, y2, layer="MARK"):
+    import math
+    d.line(x1, y1, x2, y2, layer)
+    a = math.atan2(y2 - y1, x2 - x1)
+    for s in (0.45, -0.45):
+        d.line(x2, y2, x2 - 1.1 * math.cos(a + s), y2 - 1.1 * math.sin(a + s), layer)
+
+
+def terrace_plan(plan: dict):
+    """Terrace (roof) plan: slab outline with parapet, roof slope 1:100 to the rain-water outlets, stair head room,
+    a marked position for a solar water heater. Drawn from the top floor; nothing is added that is not on the plan."""
+    from math import ceil
+    from .sheets import Dwg, _north
+    d = Dwg("Terrace Plan")
+    lv, rs, x0, x1, y0, y1, fill = _top_extent(plan)
+    W_, D_ = x1 - x0, y1 - y0
+    if fill < 0.97:
+        for r in rs:
+            d.rect(r["x"], r["y"], r["w"], r["d"], "BUILDING", "#fafafa")
+    else:
+        d.rect(x0 - 0.4, y0 - 0.4, W_ + 0.8, D_ + 0.8, "BUILDING", "#ffffff")
+        d.rect(x0, y0, W_, D_, "OUTLINE", "#fafafa")
+    d.hatch(x0, y0, W_, D_, 2.0)
+    d.text((x0 + x1) / 2, y0 + D_ * 0.78 + 1.2, "TERRACE (ROOF SLAB)", 0.9, layer="ROOMTEXT", bold=True, mask=True)
+    d.text((x0 + x1) / 2, y0 + D_ * 0.78 - 0.4, "SLOPE 1:100 TOWARDS THE RAIN-WATER OUTLETS", 0.55, layer="ROOMTEXT", mask=True)
+    n_out = max(2, ceil(W_ * D_ * 0.0929 / 50.0))
+    pts = [(x0 + 1.2, y1 - 1.2), (x1 - 1.2, y1 - 1.2), (x0 + 1.2, y0 + 1.2), (x1 - 1.2, y0 + 1.2), ((x0 + x1) / 2, y1 - 1.2), ((x0 + x1) / 2, y0 + 1.2)]
+    for (px, py) in pts[:n_out]:
+        d.arc(px, py, 0.55, 0, 360, "COLUMN")
+        d.text(px, py + 0.9, "RWP", 0.45, layer="ROOMTEXT", bold=True)
+        cx_, cy_ = (x0 + x1) / 2, (y0 + y1) / 2
+        _arrow(d, cx_ + (px - cx_) * 0.25, cy_ + (py - cy_) * 0.25, cx_ + (px - cx_) * 0.8, cy_ + (py - cy_) * 0.8)
+    stair = [r for r in lv["rooms"] if r["type"] == "stair"]
+    es = plan.get("ext_stair") or {}
+    if stair and len(plan["levels"]) >= 1 and (len(plan["levels"]) > 1 or plan.get("requirements", {}).get("staircase_asked")):
+        r = stair[0]
+        d.rect(r["x"], r["y"], r["w"], r["d"], "BUILDING", "#e7e5e4")
+        d.text(r["x"] + r["w"] / 2, r["y"] + r["d"] / 2, "STAIR HEAD ROOM", 0.5, layer="ROOMTEXT", bold=True)
+    elif es.get("on"):
+        sw, sl = float(es["w"]), float(es["len"])
+        sx = x1 + 0.05 if es["side"] == "right" else x0 - 0.05 - sw
+        d.rect(sx, y0 + 2.0 + sl - 3.0, sw, 3.0, "BUILDING", "#e7e5e4")
+        d.text(sx + sw / 2, y0 + 2.0 + sl - 1.5, "LANDING", 0.4, layer="ROOMTEXT", bold=True)
+    d.rect(x0 + 3.0, y0 + 3.0, 6.0, 3.6, "COLUMN", None, 1)
+    d.text(x0 + 6.0, y0 + 5.0, "SOLAR WATER HEATER", 0.36, layer="ROOMTEXT", bold=True, mask=True)
+    d.text(x0 + 6.0, y0 + 4.0, "(position, if required)", 0.36, layer="ROOMTEXT", mask=True)
+    d.dim_h(x0, x1, y0 - 2.0, f"{W_:g}'")
+    d.dim_v(x0 - 2.0, y0, y1, f"{D_:g}'")
+    _north(d, plan, x1 + 6, y1 - 2)
+    d.text((x0 + x1) / 2, y1 + 3.5, "TERRACE PLAN  (parapet wall all round)", 0.9, layer="ROOMTEXT", bold=True)
+    return d
+
+
+def septic_dims(plan: dict) -> dict:
+    """Same sizing rule as the site plan (users from bedrooms): returns sizes in feet for the detail sheet."""
+    beds = sum(1 for lv in plan["levels"] for r in lv["rooms"] if r["type"] == "bedroom")
+    users = max(3, beds * 2 + 1)
+    sw, sd = (4.9, 2.5) if users <= 5 else (6.6, 3.0) if users <= 10 else (9.5, 3.3)
+    return {"users": users, "w": sw, "d": sd}
+
+
+def site_details(plan: dict):
+    """Plan + section of the septic tank, soak pit and rain-water harvesting pit (indicative standard details)."""
+    from .sheets import Dwg
+    d = Dwg("Site Details")
+    site = plan.get("site") or {}
+    sp = septic_dims(plan)
+    x = 0.0
+    if not site.get("ugd"):
+        sw, sd = sp["w"], sp["d"]
+        S = 2.2  # draw the small tank larger so the details can be read (labelled "not to scale")
+        W_, D_ = sw * S, sd * S
+        d.text(x + W_ / 2, 22.5, f"SEPTIC TANK  {sw * 0.3048:.1f} x {sd * 0.3048:.2f} m  ({sp['users']} users)", 0.9, layer="ROOMTEXT", bold=True)
+        d.rect(x, 12.0, W_, D_, "BUILDING", "#e0f2fe")
+        d.line(x + W_ * 0.66, 12.0, x + W_ * 0.66, 12.0 + D_, "BUILDING")
+        for cxm in (x + W_ * 0.33, x + W_ * 0.83):
+            d.arc(cxm, 12.0 + D_ / 2, 1.0, 0, 360, "BUILDING")
+        d.text(x + W_ * 0.33, 12.0 + D_ / 2 - 2.0, "MANHOLE", 0.5, layer="ROOMTEXT")
+        d.text(x - 0.5, 12.0 + D_ / 2, "INLET", 0.5, anchor="end", layer="ROOMTEXT", bold=True)
+        d.text(x + W_ + 0.5, 12.0 + D_ / 2, "OUTLET", 0.5, anchor="start", layer="ROOMTEXT", bold=True)
+        d.text(x + W_ / 2, 12.0 - 1.4, "PLAN", 0.6, layer="ROOMTEXT")
+        # section
+        H_ = 11.0
+        d.rect(x, -H_ + 4.0, W_, H_, "BUILDING", "#ffffff")
+        d.rect(x, 4.0 - 0.9, W_, 0.9, "BUILDING", "#d4d4d8")             # RCC cover slab
+        d.line(x, 4.0 - 3.0, x + W_, 4.0 - 3.0, "CENTRE")                # liquid level
+        d.line(x + W_ * 0.66, -H_ + 4.0, x + W_ * 0.66, 4.0 - 1.4, "BUILDING")   # baffle wall
+        d.rect(x, -H_ + 4.0 - 0.8, W_, 0.8, "BUILDING", "#a1a1aa")       # PCC bed
+        d.text(x + W_ / 2, 4.0 + 1.0, "SECTION", 0.6, layer="ROOMTEXT")
+        d.text(x + W_ / 2, -H_ + 4.0 - 2.2, "RCC COVER SLAB · 230 mm BRICK WALLS · PCC 1:4:8 BED", 0.5, layer="ROOMTEXT")
+        d.text(x + 0.4, 4.0 - 2.7, "LIQUID LEVEL", 0.4, anchor="start", layer="ROOMTEXT")
+        x += W_ + 10.0
+    # soak pit
+    R = 3.2
+    d.text(x + R, 22.5, "SOAK PIT  1.2 m dia", 0.9, layer="ROOMTEXT", bold=True)
+    d.arc(x + R, 12.0 + R, R, 0, 360, "BUILDING")
+    d.arc(x + R, 12.0 + R, R - 0.8, 0, 360, "HATCH")
+    d.arc(x + R, 12.0 + R, 0.8, 0, 360, "BUILDING")
+    d.text(x + R, 12.0 - 1.4, "PLAN", 0.6, layer="ROOMTEXT")
+    Hs = 12.0
+    d.rect(x, 4.0 - Hs, 2 * R, Hs, "BUILDING", "#ffffff")
+    d.hatch(x + 0.8, 4.0 - Hs + 0.4, 2 * R - 1.6, Hs - 1.4, 0.7)
+    d.rect(x - 0.1, 4.0 - 0.7, 2 * R + 0.2, 0.7, "BUILDING", "#d4d4d8")
+    d.text(x + R, 4.0 + 1.0, "SECTION", 0.6, layer="ROOMTEXT")
+    d.text(x + R, 4.0 - Hs - 1.8, "BRICK HONEYCOMB LINING · BRICK-BAT / GRAVEL FILL", 0.5, layer="ROOMTEXT")
+    d.text(x - 0.6, 4.0 - 1.6, "INLET FROM SEPTIC TANK", 0.4, anchor="end", layer="ROOMTEXT")
+    x += 2 * R + 12.0
+    # rain-water harvesting pit
+    R2 = 2.6
+    d.text(x + R2, 22.5, "RAIN WATER HARVESTING PIT  1.0 m dia", 0.9, layer="ROOMTEXT", bold=True)
+    d.arc(x + R2, 12.0 + R2, R2, 0, 360, "BUILDING")
+    d.arc(x + R2, 12.0 + R2, 0.7, 0, 360, "BUILDING")
+    d.text(x + R2, 12.0 - 1.4, "PLAN", 0.6, layer="ROOMTEXT")
+    Hr = 11.0
+    d.rect(x, 4.0 - Hr, 2 * R2, Hr, "BUILDING", "#ffffff")
+    for k, (a_, b_, t_) in enumerate(((0.0, 0.28, "COARSE SAND"), (0.28, 0.58, "GRAVEL / JELLY"), (0.58, 1.0, "BOULDERS"))):
+        d.line(x, 4.0 - Hr + (1 - b_) * (Hr - 1.0), x + 2 * R2, 4.0 - Hr + (1 - b_) * (Hr - 1.0), "HATCH")
+        d.text(x + R2, 4.0 - 1.0 - (a_ + b_) / 2 * (Hr - 1.0) - 0.15, t_, 0.4, layer="ROOMTEXT")
+    d.rect(x - 0.1, 4.0 - 0.7, 2 * R2 + 0.2, 0.7, "BUILDING", "#d4d4d8")
+    d.text(x + R2, 4.0 + 1.0, "SECTION", 0.6, layer="ROOMTEXT")
+    d.text(x - 0.6, 4.0 - 1.6, "FROM TERRACE (RWP)", 0.4, anchor="end", layer="ROOMTEXT")
+    d.text(x + R2, 4.0 - Hr - 1.8, "FILTER MEDIA · OVERFLOW TO DRAIN / SUMP", 0.5, layer="ROOMTEXT")
+    d.text(x / 2, -16.0, "SEPTIC TANK, SOAK PIT AND RAIN WATER HARVESTING DETAILS  (indicative – not to scale; sizes as on the site plan)", 0.8, layer="ROOMTEXT", bold=True)
+    return d

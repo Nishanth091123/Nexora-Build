@@ -112,6 +112,8 @@ export default function DesignPage() {
       road_width_m: r.road_width_m ?? f.road_width_m, floors: lv.length || f.floors, stilt, bedrooms: sum("bedrooms"),
       toilets: sum("attached_toilets") + sum("common_toilets"), parking_car: lv.some((l: any) => l.parking_car && !l.stilt) || f.parking_car,
       pooja: lv.some((l: any) => l.pooja) || f.pooja, corner: !!r.corner, area_type: r.area_type || "other", floor_height_ft: r.floor_height_ft || 10 }));
+    setBig((b: any) => ({ ...b, bw: r.building_w_ft ?? "", bd: r.building_d_ft ?? "", px: r.building_pos?.x ?? "centre", py: r.building_pos?.y ?? "front", sbOff: !!r.setbacks_off,
+      wall: !!r.site_ext?.compound_wall, gate: r.site_ext?.gate ?? true, drive: !!r.site_ext?.driveway }));
     setPlotShape(r.plot_shape && r.plot_shape.mode ? r.plot_shape : { mode: "rect" });
     setSbOverride(Object.fromEntries(Object.entries(r.setback_override || {}).map(([k, v]) => [k, String(v)])));
   };
@@ -124,7 +126,7 @@ export default function DesignPage() {
 
   useEffect(() => {
     if (!pid || !allowed) return;
-    setPlan(null); setSaved(null); setReq(null); setConfirmFloors(false); setQuick(null); setCmp(null); setQuestions([]); setSuggestions([]);
+    setOpts(null); setPlan(null); setSaved(null); setReq(null); setConfirmFloors(false); setQuick(null); setCmp(null); setQuestions([]); setSuggestions([]);
     setForm({ ...defaultForm, plot_w_ft: currentProject?.plot_width && currentProject.unit === "ft" ? currentProject.plot_width : "",
       plot_d_ft: currentProject?.plot_length && currentProject.unit === "ft" ? currentProject.plot_length : "" });
     const want = Number(params.get("design")) || 0;
@@ -147,6 +149,11 @@ export default function DesignPage() {
     runQuick(p, spec, source === "ai");
   };
 
+  // 1.28 large plot / building size & position / setbacks switch (this drawing only) / layout options / optional external works
+  const [big, setBig] = useState<any>({ bw: "", bd: "", px: "centre", py: "front", sbOff: false, nOpt: 3, wall: false, gate: true, drive: false, cent: "" });
+  const [opts, setOpts] = useState<any>(null);
+  const [optPick, setOptPick] = useState(0);
+  const setB = (k: string, v: any) => setBig((b: any) => ({ ...b, [k]: v }));
   const [plotShape, setPlotShape] = useState<PlotShape>({ mode: "rect" });  // 1.18 irregular plots
   const [sbOverride, setSbOverride] = useState<Record<string, string>>({});  // 1.18 manual setbacks (ft); blank = auto
   const changeShape = (sh: PlotShape) => {
@@ -165,12 +172,26 @@ export default function DesignPage() {
     if (plotShape.mode !== "rect") requirements.plot_shape = plotShape; else delete requirements.plot_shape;
     const sbo = Object.fromEntries(Object.entries(sbOverride).filter(([, v]) => v !== "" && v != null).map(([k, v]) => [k, Number(v)]));
     if (Object.keys(sbo).length) requirements.setback_override = sbo; else delete requirements.setback_override;
+    // 1.28 building size / position / setbacks switch / external works
+    delete requirements.building_w_ft; delete requirements.building_d_ft; delete requirements.building_pos; delete requirements.setbacks_off; delete requirements.site_ext;
+    if (Number(big.bw) > 0 && Number(big.bd) > 0) { requirements.building_w_ft = Number(big.bw); requirements.building_d_ft = Number(big.bd); requirements.building_pos = { x: big.px, y: big.py }; }
+    if (big.sbOff) requirements.setbacks_off = true;
+    requirements.site_ext = { compound_wall: !!big.wall, gate: !!big.gate, driveway: !!big.drive };
     setBusy("gen"); setSuggestions([]);
     try {
+      if (Number(big.nOpt) >= 2) {
+        const r = await api<any>(`/api/projects/${pid}/design/options`, { body: { requirements, n: Number(big.nOpt), spec_level: spec, state: currentProject?.state || "Tamil Nadu" } });
+        setOpts(r); setOptPick(0); setQuestions([]);
+        const p0 = r.options[0].plan as Plan;
+        setReq(p0.requirements); formFromReq(p0.requirements); showPlan(p0, "ai");
+        toast(`${r.options.length} layout option${r.options.length > 1 ? "s" : ""} ready – best one is shown`);
+        return;
+      }
+      setOpts(null);
       const p = await api<Plan>(`/api/projects/${pid}/design/generate`, { body: { requirements } });
       setReq(p.requirements); setQuestions([]); formFromReq(p.requirements);
       showPlan(p, "ai");
-      toast("Plan generated – setbacks applied automatically");
+      toast("Plan generated");
     } catch (e: any) {
       if (e instanceof ApiError && e.questions.length) { setQuestions(e.questions); setSuggestions(e.detail?.suggestions || []); }
       toast(e.message, "err");
@@ -184,6 +205,10 @@ export default function DesignPage() {
       const r = await api<any>(`/api/projects/${pid}/design/parse`, { body: { text } });
       setUnderstood(r.understood); setQuestions(r.questions); setSuggestions([]);
       setForm((f: any) => ({ ...f, ...Object.fromEntries(Object.entries(r.partial).filter(([k]) => !k.startsWith("_"))) }));
+      const pt = r.partial || {};
+      setBig((b: any) => ({ ...b, bw: pt.building_w_ft ?? b.bw, bd: pt.building_d_ft ?? b.bd, px: pt.building_pos?.x ?? b.px, py: pt.building_pos?.y ?? b.py,
+        sbOff: pt.setbacks_off ? true : b.sbOff, nOpt: pt.options_n ?? b.nOpt, cent: pt.plot_cent ?? b.cent,
+        wall: pt.site_ext?.compound_wall ?? b.wall, gate: pt.site_ext?.gate ?? b.gate, drive: pt.site_ext?.driveway ?? b.drive }));
       if (r.requirements?.floor_specs) { setReq(r.requirements); setConfirmFloors(true); toast("Check the rooms / houses per floor below, then press Generate"); }
       else if (r.requirements) { setReq(r.requirements); await generate(r.requirements); }
       else toast("Please answer the questions below", "err");
@@ -459,7 +484,7 @@ export default function DesignPage() {
     </Card>
   );
 
-  const setbackCard = plan && (
+  const setbackCard = plan && !(plan.setbacks as any).off && (
     <Card title="Setbacks – applied automatically" icon={<MapPin size={20} />}>
       <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
         {(["front", "rear", "left", "right"] as const).map((k) => (
@@ -467,7 +492,30 @@ export default function DesignPage() {
         ))}
       </div>
       <ul className="mt-3 space-y-1 text-xs text-slate-600">{plan.setbacks.notes.map((n) => <li key={n}>• {n}</li>)}</ul>
-      <div className="mt-2 text-xs text-slate-500">Buildable {plan.building.w}' × {plan.building.d}' · coverage {plan.setbacks.coverage_pct}% · height ≈ {plan.setbacks.height_m} m</div>
+      <div className="mt-2 text-xs text-slate-500">Building {plan.building.w}' × {plan.building.d}' · max coverage {plan.setbacks.coverage_pct}% · height ≈ {plan.setbacks.height_m} m</div>
+    </Card>
+  );
+
+  const optionsCard = opts && opts.options?.length > 0 && (
+    <Card title={`Layout options (${opts.options.length}) – pick one to work on`} icon={<Layers size={20} />}>
+      {opts.message && <p className="mb-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{opts.message}</p>}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {opts.options.map((o: any, i: number) => (
+          <div key={i} className={`flex flex-col rounded-xl border p-2 ${optPick === i ? "border-brand-500 bg-brand-50/40" : "border-line"}`}>
+            <div className="mb-1 flex items-center justify-between gap-2"><b className="text-sm text-navy-ink">{o.label}</b>{i === 0 && <Badge color="green">Best</Badge>}</div>
+            <div className="aspect-square w-full rounded-lg border border-line bg-white p-1"><PlanSvg plan={o.plan} level={0} showDims={false} /></div>
+            <div className="mt-2 grid grid-cols-2 gap-1 text-xs text-slate-600">
+              <span>{o.summary?.builtup_sqft ?? "–"} sq ft built-up</span><span>{o.summary?.bedrooms ?? "–"} bed · {o.summary?.toilets ?? "–"} toilets</span>
+              <span className="col-span-2 font-semibold text-navy-ink">{o.estimate_total ? `≈ ${lakhs(o.estimate_total)} (rough)` : ""}</span>
+            </div>
+            <p className="mt-1 text-[11px] text-emerald-700">+ {o.pros}</p>
+            <p className="text-[11px] text-rose-700">− {o.cons}</p>
+            <p className="mt-1 flex-1 text-[11px] text-slate-500">{o.why}</p>
+            <button className={optPick === i ? "btn-primary btn-sm mt-2" : "btn-outline btn-sm mt-2"} onClick={() => { setOptPick(i); setReq(o.plan.requirements); formFromReq(o.plan.requirements); showPlan(o.plan as Plan, "ai"); }}>
+              {optPick === i ? "Working on this" : "Use this layout"}</button>
+          </div>
+        ))}
+      </div>
     </Card>
   );
 
@@ -602,6 +650,36 @@ export default function DesignPage() {
                     })}
                   </div>
                 </div>
+                <div className="sm:col-span-3 rounded-lg border border-line p-3">
+                  <div className="mb-2 text-xs"><b className="text-navy-ink">Plot, building &amp; drawing options</b> <span className="text-slate-500">– for a big plot with a smaller building, or when setbacks are not needed on this drawing.</span></div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <label className="text-xs"><span className="label">Plot in cent (helper)</span>
+                      <input className="input py-1" type="number" min={0} step={0.5} placeholder="e.g. 20" value={big.cent}
+                        onChange={(e) => setB("cent", e.target.value)} />
+                      {Number(big.cent) > 0 && <span className="text-[10px] text-slate-500">≈ {Math.round(Number(big.cent) * 435.6).toLocaleString()} sq ft – type frontage × depth below</span>}</label>
+                    <label className="text-xs"><span className="label">Building width (ft)</span>
+                      <input className="input py-1" type="number" min={0} placeholder="blank = whole buildable area" value={big.bw} onChange={(e) => setB("bw", e.target.value)} /></label>
+                    <label className="text-xs"><span className="label">Building depth (ft)</span>
+                      <input className="input py-1" type="number" min={0} placeholder="blank = whole buildable area" value={big.bd} onChange={(e) => setB("bd", e.target.value)} /></label>
+                    <div className="text-xs"><span className="label">Building sits</span>
+                      <div className="flex gap-1">
+                        <select className="input py-1" value={big.py} onChange={(e) => setB("py", e.target.value)}><option value="front">Front</option><option value="centre">Centre</option><option value="rear">Rear</option></select>
+                        <select className="input py-1" value={big.px} onChange={(e) => setB("px", e.target.value)}><option value="left">Left</option><option value="centre">Centre</option><option value="right">Right</option></select>
+                      </div></div>
+                  </div>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                    <label className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-sm"><span>Apply setbacks (this drawing)</span><Toggle checked={!big.sbOff} onChange={(v) => setB("sbOff", !v)} /></label>
+                    <label className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-sm"><span>Layout options</span>
+                      <select className="input w-20 py-1" value={big.nOpt} onChange={(e) => setB("nOpt", Number(e.target.value))}>
+                        <option value={1}>1 (single)</option><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option><option value={5}>5</option></select></label>
+                    <div className="rounded-lg border border-line px-3 py-2 text-sm"><div className="mb-1 text-xs font-semibold text-slate-600">External works (optional)</div>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                        <label className="flex items-center gap-1"><input type="checkbox" checked={big.wall} onChange={(e) => setB("wall", e.target.checked)} />Compound wall</label>
+                        <label className="flex items-center gap-1"><input type="checkbox" checked={big.gate} onChange={(e) => setB("gate", e.target.checked)} />Gate</label>
+                        <label className="flex items-center gap-1"><input type="checkbox" checked={big.drive} onChange={(e) => setB("drive", e.target.checked)} />Driveway</label>
+                      </div></div>
+                  </div>
+                </div>
                 <Field label="Plot frontage (ft) *"><input className={`input ${!form.plot_w_ft ? "border-amber-400" : ""}`} type="number" value={form.plot_w_ft} onChange={(e) => setF("plot_w_ft", e.target.value)} /></Field>
                 <Field label="Plot depth (ft) *"><input className={`input ${!form.plot_d_ft ? "border-amber-400" : ""}`} type="number" value={form.plot_d_ft} onChange={(e) => setF("plot_d_ft", e.target.value)} /></Field>
                 <Field label="Facing (road side) *">
@@ -637,7 +715,7 @@ export default function DesignPage() {
           </div>
 
           <div className="min-w-0 space-y-4">
-            {plan ? <>{planCard}{quickCard}{setbackCard}{notesCard}</> : (
+            {plan ? <>{planCard}{optionsCard}{quickCard}{setbackCard}{notesCard}</> : (
               <Card title="Plan" icon={<Ruler size={20} />}>
                 <img src="/images/proj_residential.jpg" alt="" className="mb-4 aspect-[16/8] w-full rounded-lg object-cover" />
                 <Empty icon={<Wand2 className="text-slate-400" />} text="Describe the house or fill the form – the plan appears here with Tamil Nadu setbacks applied." />

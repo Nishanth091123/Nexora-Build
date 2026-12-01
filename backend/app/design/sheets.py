@@ -126,10 +126,25 @@ def area_details(plan: dict) -> dict:
         "open_space_sqft": round(plot_sqft - ground, 1), "open_space_pct": round(100 * (plot_sqft - ground) / plot_sqft, 1) if plot_sqft else 0,
         "height_ft": round(building_height(plan), 1), "height_m": round(building_height(plan) * FT_M, 2),
         "roof_sheets": _sheet_rows(plan),
-        "setbacks_m": sb.get("m", {}), "setbacks_ft": sb.get("ft", {}),
+        "setbacks_m": {} if sb.get("off") else sb.get("m", {}), "setbacks_ft": {} if sb.get("off") else sb.get("ft", {}),
+        "setbacks_off": bool(sb.get("off")),
+        "parking": _parking_text(plan),
         "note": "FSI = total built-up / plot area; coverage = ground floor built-up / plot area. "
                 "Check the permitted values for the local body (DTCP / CMDA / Corporation / Panchayat).",
     }
+
+
+def _parking_text(plan: dict) -> str:
+    car = bike = 0
+    for lv in plan["levels"][:1]:
+        for r in lv["rooms"]:
+            if r["type"] == "parking":
+                n = r["name"].lower()
+                if "bike" in n or "two" in n:
+                    bike += 1
+                else:
+                    car += 1
+    return " · ".join(t for t in (f"{car} car" if car else "", f"{bike} two-wheeler" if bike else "") if t)
 
 
 def unit_areas(lv: dict) -> list[dict]:
@@ -564,6 +579,14 @@ def floor_plan(plan: dict, li: int) -> Dwg:
     return d
 
 
+def gate_x(plan: dict, bx0: float, W: float) -> float:
+    """Left end of the 10 ft gate: at the left corner on a normal plot, in line with the building on a big plot."""
+    b = plan["building"]
+    if W - b["w"] > 12:
+        return max(0.5, min(bx0 + 1.0, W - 10.5))
+    return 0.5
+
+
 def site_items(plan: dict, bx0: float, bx1: float, by0: float, by1: float) -> tuple[list[dict], list[str]]:
     """1.27.7 septic tank + soak pit (or UGD connection), sump, rain-water pit and gate on the site plan.
     Sizes are indicative (IS 2470 septic tank, 1.2 m sump / 1.0 m recharge pit); positions are found in the free yard
@@ -584,15 +607,19 @@ def site_items(plan: dict, bx0: float, bx1: float, by0: float, by1: float) -> tu
     if site.get("rwh", True):
         items.append({"kind": "rwh", "w": 3.3, "d": 3.3, "round": True, "label": "RAIN WATER PIT 1.0 m dia", "alts": [(2.6, "RAIN WATER PIT 0.8 m dia")]})
     gate_w = 10.0 if site.get("gate", True) else 0.0
+    gx = gate_x(plan, bx0, W) if gate_w else 0.5
     es = plan.get("ext_stair") or {}
     rx0 = bx1 + (float(es.get("w", 0)) if es.get("on") and es.get("side") == "right" else 0.0)
     lx1 = bx0 - (float(es.get("w", 0)) if es.get("on") and es.get("side") == "left" else 0.0)
     regions = [  # (x0, y0, x1, y1, axis)
-        (0.0, 0.0, W, by0, "x"),                       # front yard
+        (gx + gate_w + 0.5, 0.0, W, by0, "x"),         # front yard, right of the gate
+        (0.0, 0.0, max(gx - 0.5, 0.0), by0, "x"),      # front yard, left of the gate
         (0.0, by1, W, D, "x"),                         # rear yard
         (0.0, by0, lx1, by1, "y"), (rx0, by0, W, by1, "y"),
     ]
-    cur = [gate_w + 0.8 if r[4] == "x" and r[1] == 0.0 else 0.0 for r in regions]   # keep the gate opening free
+    if W - (bx1 - bx0) > 12 or D - (by1 - by0) > 12:   # big plot: use the roomiest yard first (not the small front strip)
+        regions.sort(key=lambda r: -((r[2] - r[0]) * (r[3] - r[1])) if min(r[2] - r[0], r[3] - r[1]) >= 8 else 0)
+    cur = [0.0 for r in regions]
     placed, notes = [], []
     for it in items:
         done = False
@@ -634,7 +661,9 @@ def site_plan(plan: dict) -> Dwg:
     xs = [r["x"] for r in lv0["rooms"]] + [r["x"] + r["w"] for r in lv0["rooms"]]
     ys = [r["y"] for r in lv0["rooms"]] + [r["y"] + r["d"] for r in lv0["rooms"]]
     bx0, bx1, by0, by1 = b["x"] + min(xs), b["x"] + max(xs), b["y"] + min(ys), b["y"] + max(ys)
-    d.rect(b["x"], b["y"], b["w"], b["d"], "SETBACK")  # buildable line
+    sbb = sb.get("buildable") or b
+    if not sb.get("off"):
+        d.rect(sbb["x"], sbb["y"], sbb["w"], sbb["d"], "SETBACK")  # buildable line (setbacks applied on the whole plot)
     d.rect(bx0 + 0.6, by0 - 0.6, bx1 - bx0, by1 - by0, "SHADOW", "#e4e4e7", 0)  # shadow
     d.rect(bx0, by0, bx1 - bx0, by1 - by0, "BUILDING", "#ffffff")
     d.hatch(bx0, by0, bx1 - bx0, by1 - by0, 1.0)
@@ -664,9 +693,29 @@ def site_plan(plan: dict) -> Dwg:
             else:
                 d.rect(it["x"], it["y"], it["w"], it["d"], "BUILDING", fill)
             d.text(it["x"] + it["w"] / 2, it["y"] + it["d"] / 2 - 0.2, {"septic": "SEPTIC TANK", "soak": "SOAK PIT", "sump": "SUMP", "rwh": "RWH PIT"}[it["kind"]], 0.4, layer="ROOMTEXT", bold=True)
-        if (plan.get("site") or {}).get("gate", True):
-            d.line(0.5, 0.0, 10.5, 0.0, "SETBACK")
-            d.text(5.5, -0.9, "GATE (10 ft)", 0.5, layer="ROOMTEXT", bold=True)
+        site_ = plan.get("site") or {}
+        gate_on = site_.get("gate", True)
+        gx_ = gate_x(plan, bx0, plot["w"]) if gate_on else 0.5
+        if site_.get("driveway") and gate_on and by0 > 2.5:   # optional external work
+            d.rect(gx_, 0.0, 10.0, by0, "HATCH", "#f4f4f5", 0)
+            d.text(gx_ + 5.0, by0 / 2, "DRIVEWAY", 0.5, layer="ROOMTEXT", bold=True)
+        if site_.get("compound_wall"):   # optional: drawn only when the owner wants it in the scope / estimate
+            W_, D_ = plot["w"], plot["d"]
+            gl, gr = (gx_, gx_ + 10.0) if gate_on else (0.0, 0.0)
+            for (x1_, y1_, x2_, y2_) in ((0, 0, gl, 0), (gr, 0, W_, 0), (0, 0, 0, D_), (W_, 0, W_, D_), (0, D_, W_, D_)):
+                if abs(x2_ - x1_) + abs(y2_ - y1_) > 0.01:
+                    d.line(x1_, y1_, x2_, y2_, "BUILDING")
+            d.text(W_ / 2, D_ - 1.0, "COMPOUND WALL", 0.5, layer="ROOMTEXT", bold=True)
+        if gate_on:
+            d.line(gx_, 0.0, gx_ + 10.0, 0.0, "SETBACK")
+            d.text(gx_ + 5.0, -0.9, "GATE (10 ft)", 0.5, layer="ROOMTEXT", bold=True)
+        cand = [(max(by0, 0) * plot["w"], plot["w"] / 2, by0 / 2, min(by0, plot["w"])),
+                (max(plot["d"] - by1, 0) * plot["w"], plot["w"] / 2, (by1 + plot["d"]) / 2, min(plot["d"] - by1, plot["w"])),
+                (max(bx0, 0) * (by1 - by0), bx0 / 2, (by0 + by1) / 2, min(bx0, by1 - by0)),
+                (max(plot["w"] - bx1, 0) * (by1 - by0), (bx1 + plot["w"]) / 2, (by0 + by1) / 2, min(plot["w"] - bx1, by1 - by0))]
+        big = max(cand, key=lambda c_: c_[0])
+        if big[3] > 12 and big[0] > 400:
+            d.text(big[1], big[2] + (3.0 if big[3] > 18 else 0), "OPEN LAND / GARDEN", 0.8, layer="ROOMTEXT", bold=True)
         import textwrap
         ly = plot["d"] - 9.0
         d.text(plot["w"] + 6, ly + 1.6, "SITE ITEMS (indicative)", 0.55, anchor="start", layer="ROOMTEXT", bold=True)
@@ -684,13 +733,13 @@ def site_plan(plan: dict) -> Dwg:
         _north(d, plan, plot["w"] + 7, plot["d"] - 3)
         return d
     if by0 > 0.1:
-        d.dim_v(-1.5, 0, by0, f"FRONT {ft.get('front', by0):g}'")
+        d.dim_v(-1.5, 0, by0, f"FRONT {by0:g}'")
     if plot["d"] - by1 > 0.1:
-        d.dim_v(-1.5, by1, plot["d"], f"REAR {ft.get('rear', plot['d'] - by1):g}'")
+        d.dim_v(-1.5, by1, plot["d"], f"REAR {plot['d'] - by1:g}'")
     if bx0 > 0.1:
-        d.dim_h(0, bx0, plot["d"] + 1.5, f"{ft.get('left', bx0):g}'")
+        d.dim_h(0, bx0, plot["d"] + 1.5, f"{bx0:g}'")
     if plot["w"] - bx1 > 0.1:
-        d.dim_h(bx1, plot["w"], plot["d"] + 1.5, f"{ft.get('right', plot['w'] - bx1):g}'")
+        d.dim_h(bx1, plot["w"], plot["d"] + 1.5, f"{plot['w'] - bx1:g}'")
     d.dim_h(0, plot["w"], plot["d"] + 4, f"PLOT {ft_in(plot['w'])}")
     d.dim_v(plot["w"] + 3.5, 0, plot["d"], f"{ft_in(plot['d'])}")
     for gx in (0, plot["w"]):  # boundary stones
@@ -1214,7 +1263,9 @@ def sheet_set_pdf(plan: dict, project: dict, meta: dict, style: str = "paper") -
         drawings += [(f"A-{n0 + 2:02d}", "Staircase Detail", stair_detail(plan))]
         n0 += 1
     from . import addons   # 1.27.9 optional sheets
-    _extra = 0
+    drawings += [(f"A-{len(drawings) + 2:02d}", "Terrace Plan", addons.terrace_plan(plan)),
+                 (f"A-{len(drawings) + 3:02d}", "Septic Tank, Soak Pit & RWH Details", addons.site_details(plan))]
+    _extra = 2
     if (plan.get("keyplan") or {}).get("on"):
         drawings += [(f"A-{len(drawings) + 2:02d}", "Key Plan / Location Plan", addons.key_plan(plan))]
         _extra += 1
@@ -1283,7 +1334,7 @@ def sheet_set_pdf(plan: dict, project: dict, meta: dict, style: str = "paper") -
         c.setFont("Helvetica-Oblique", 6.5)
         c.setFillColor(colors.HexColor("#64748b"))
         notes = ["All dimensions in feet and inches unless noted.",
-                 "Structural members as per structural drawings.", "Verify setbacks, FSI and coverage with the local body."]
+                 "Structural members as per structural drawings."] + ([] if (plan.get("setbacks") or {}).get("off") else ["Verify setbacks, FSI and coverage with the local body."])
         for i, t in enumerate(notes):
             c.drawString(x + 3 * mm, M + (4 + 3.5 * (len(notes) - i)) * mm, t)
         c.setFont("Helvetica-Bold", 22)
@@ -1401,6 +1452,8 @@ def sheet_set_pdf(plan: dict, project: dict, meta: dict, style: str = "paper") -
              ["FSI (achieved)", f"{area['fsi']}"], ["Ground coverage", f"{area['coverage_pct']}%"],
              ["Open space", f"{area['open_space_sqft']:,.0f} sq ft ({area['open_space_pct']}%)"],
              ["Building height", f"{area['height_m']} m (incl. parapet / head room)"]]
+    if area.get("parking"):
+        facts.append(["Parking provided", area["parking"]])
     for rs in area.get("roof_sheets") or []:
         facts.append([f"Sheet roof ({rs['level']})", f"{rs['type']} · {rs['covered_sqft']:,.0f} sq ft covered"])
     if sbm:
@@ -1411,6 +1464,26 @@ def sheet_set_pdf(plan: dict, project: dict, meta: dict, style: str = "paper") -
     for i, t in enumerate(area["note"].split("; ")):
         c.drawString(M + 140 * mm, M + (16 - 4 * i) * mm, t[:110])
     c.showPage()
+
+    def scale_bar(scale: str):
+        x = W - M - TB_W
+        import re as _re
+        _m = _re.match(r"\s*1\s*:\s*(\d+)", scale or "")
+        if _m and int(_m.group(1)) > 0:   # graphic scale bar (1 m divisions), valid only at the printed scale
+            n_ = int(_m.group(1))
+            seg = 1000.0 / n_            # mm of paper for 1 m
+            k = 5 if seg * 5 <= 70 else 3 if seg * 3 <= 70 else 2
+            bx, by = x + 5 * mm, M + 27 * mm
+            c.setStrokeColor(colors.black)
+            c.setLineWidth(0.5)
+            for i_ in range(k):
+                c.setFillColor(colors.black if i_ % 2 == 0 else colors.white)
+                c.rect(bx + i_ * seg * mm, by, seg * mm, 1.6 * mm, fill=1, stroke=1)
+            c.setFillColor(colors.black)
+            c.setFont("Helvetica", 6)
+            for i_ in range(k + 1):
+                c.drawCentredString(bx + i_ * seg * mm, by + 2.4 * mm, str(i_))
+            c.drawString(bx + k * seg * mm + 1.5 * mm, by + 0.2 * mm, "m  (scale bar)")
 
     for no, title, dwg in drawings:
         if callable(dwg):
@@ -1428,6 +1501,7 @@ def sheet_set_pdf(plan: dict, project: dict, meta: dict, style: str = "paper") -
         c.setFillColor(colors.black)
         yy = H - M - 24 * mm - 8 * 9 * mm
         c.drawString(x + 3 * mm, yy + 1.8 * mm, scale)
+        scale_bar(scale)
         c.showPage()
 
     no = f"A-{n0 + 2:02d}"
@@ -1457,6 +1531,7 @@ def sheets_dxf(plan: dict, project: dict, meta: dict) -> bytes:
     if has_stair(plan):
         dwgs.append(stair_detail(plan))
     from . import addons
+    dwgs += [addons.terrace_plan(plan), addons.site_details(plan)]
     if (plan.get("keyplan") or {}).get("on"):
         dwgs.append(addons.key_plan(plan))
     _res, _q = addons.column_result(plan)
@@ -1502,7 +1577,7 @@ def dwgs_dxf(dwgs: list, footer: str) -> bytes:
 def addon_keys(plan: dict) -> list[str]:
     """1.27.9 optional sheets that are in the set (in order): key plan, column layout, footing layout, design calculation."""
     from . import addons
-    keys = []
+    keys = ["terrace", "sitedet"]   # 1.28 approval set: terrace plan + septic / soak pit / RWH details
     if (plan.get("keyplan") or {}).get("on"):
         keys.append("keyplan")
     res, _q = addons.column_result(plan)
@@ -1556,6 +1631,7 @@ def sheet_previews(plan: dict) -> dict:
     if has_stair(plan):
         dw["stair"] = stair_detail(plan)
     from . import addons
+    dw["terrace"], dw["sitedet"] = addons.terrace_plan(plan), addons.site_details(plan)
     if (plan.get("keyplan") or {}).get("on"):
         dw["keyplan"] = addons.key_plan(plan)
     _res, _q = addons.column_result(plan)

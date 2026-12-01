@@ -37,10 +37,16 @@ Return ONLY JSON:
  "kitchen": true|false|null, "hall": true|false|null, "dining": true|false|null, "pooja": true|false|null,
  "parking_car": true|false|null, "parking_bike": true|false|null, "staircase": true|false|null,
  "corner": true|false|null, "same_each_floor": true|false|null,
+ "plot_cent": number|null,                                 // plot area when written in cent (1 cent = 435.6 sq ft)
+ "building_w_ft": number|null, "building_d_ft": number|null,   // size of the BUILDING when different from the plot
+ "building_pos": {"x": "left"|"centre"|"right", "y": "front"|"centre"|"rear"}|null,   // where the building sits on a bigger plot
+ "setbacks_off": true|null,                                // person does not want setbacks applied on this drawing
+ "options_n": 2|3|4|5|null,                                // number of layout options asked
  "room_sizes": [{"room": "kitchen", "w": number, "d": number}],   // ONLY sizes the person wrote for a room (feet)
  "other": [ {"text": "short English summary of anything else asked", "kind": "position" | "adjacent" | "style" | "other"} ]
 }
-Rules: never invent a number; null when not said; "no dining" / "dining vendam" = false; "car parking venum" = true;
+Rules: "30-40", "30/40", "30ku 40", "30 x 40" are all frontage x depth; "20 cent" is an area, not a size in feet;
+never invent a number; null when not said; "no dining" / "dining vendam" = false; "car parking venum" = true;
 a size written as 10'6" is 10.5; put every wish about where a room should be, or what is next to what, into "other".
 REQUEST:
 """
@@ -100,6 +106,18 @@ def understand(text: str, defaults: dict | None = None) -> dict:
                     if d.get(k) not in (None, ""):
                         changed.append(f"{k}: {d[k]} → {v}")
                     d[k] = int(v) if k in ("floors", "bedrooms", "toilets") else float(v)
+        for k in ("building_w_ft", "building_d_ft", "plot_cent"):
+            v = data.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and not d.get(k) and 3 <= v <= 400 and _seen(float(v), nums):
+                d[k] = float(v)
+        bp = data.get("building_pos")
+        if isinstance(bp, dict) and not d.get("building_pos") and bp.get("x") in ("left", "centre", "right") and bp.get("y") in ("front", "centre", "rear"):
+            d["building_pos"] = {"x": bp["x"], "y": bp["y"]}
+        if data.get("setbacks_off") is True and not d.get("setbacks_off"):
+            d["setbacks_off"] = True
+        on = data.get("options_n")
+        if isinstance(on, int) and not isinstance(on, bool) and 2 <= on <= 5 and not d.get("options_n"):
+            d["options_n"] = on
         f = data.get("facing")
         if f in FACINGS and f != d.get("facing"):
             if d.get("facing"):
@@ -143,13 +161,25 @@ def understand(text: str, defaults: dict | None = None) -> dict:
                    ("floors", "How many floors? (G only, G+1, G+2 …)")):
         if not d.get(key) and not d.get("floor_specs"):
             questions.append(q)
+    if d.get("plot_cent") and not d.get("plot_w_ft"):
+        questions[:] = [q for q in questions if not q.startswith("What is the plot size")]
+        questions.insert(0, next((q for q in base["questions"] if q.startswith("The plot is")),
+                                 f"The plot is {d['plot_cent']:g} cent. What are its frontage × depth in feet?"))
+    if d.get("building_w_ft") and d.get("plot_w_ft") and d.get("plot_d_ft") and not d.get("building_pos") and \
+            (d["plot_w_ft"] - d["building_w_ft"] > 6 or d["plot_d_ft"] - d["building_d_ft"] > 6):
+        questions.append(next((q for q in base["questions"] if q.startswith("Where should the building")),
+                              "Where should the building sit on the plot? Front / Centre / Rear, and Left / Centre / Right."))
     if not d.get("plot_d_ft") and d.get("plot_w_ft"):
         questions.append("What is the plot depth (ft)?")
     if d.get("bedrooms") in (None, "") and not d.get("floor_specs"):
         questions.append(next((q for q in base["questions"] if "bedroom" in q.lower() or "bhk" in q.lower()),
                               "How many bedrooms?"))
     # one readable line per understood fact (plot / road lines are rebuilt when the AI corrected a value)
-    understood = [x for x in understood if not x.startswith(("Plot", "Road width", "North ", "South ", "East ", "West "))]
+    keep_plot = [x for x in understood if x.startswith(("Plot ", "Building ")) and ("cent" in x or x.startswith("Building"))]
+    understood = [x for x in understood if not x.startswith(("Plot", "Road width", "North ", "South ", "East ", "West ", "Building "))]
+    understood += [x for x in keep_plot if x not in understood]
+    if d.get("building_pos") and not any(x.startswith("Building position") for x in understood):
+        understood.append(f"Building position: {d['building_pos']['y']} · {d['building_pos']['x']}")
     if d.get("plot_w_ft") and d.get("plot_d_ft"):
         understood.insert(0, f"Plot {d['plot_w_ft']:g} × {d['plot_d_ft']:g} ft (first = road frontage)")
     if d.get("facing"):

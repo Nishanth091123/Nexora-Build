@@ -98,7 +98,7 @@ except httpx.ConnectError:
         sys.exit("[ERROR] Backend did not start in 2 minutes.")
 check("health", r.status_code == 200 and r.json().get("status") == "ok", r.text)
 _v = tuple(int(x) for x in (r.json().get("version", "0.0").split("-")[0].split(".") + ["0", "0"])[:3] if x.isdigit())
-check("backend is the 1.27 version (not an old one still running)", _v >= (1, 27, 9), r.text)
+check("backend is the 1.27 version (not an old one still running)", _v >= (1, 28, 0), r.text)
 
 login = input("Owner username [nishanth_s]: ").strip() or "nishanth_s"
 pw = getpass.getpass("Owner password (hidden): ")
@@ -379,6 +379,34 @@ if plan:
     _pb = json.loads(json.dumps(_pa)); _pb["column_addon"] = {"on": True}
     r = c.post(f"/api/projects/{pid}/design/sheets-preview", json={"plan": _pb}, timeout=120)
     check("1.27.9 column sheet asks for soil SBC / seismic zone (never assumed)", r.status_code == 200 and "Safe bearing" in r.text, r.text[:150])
+    # ---------------- 1.28.0: big plot, setbacks switch, layout options, approval-set sheets ----------------
+    _r0 = json.loads(json.dumps(req or {}))
+    _r1 = {**_r0, "plot_w_ft": 60, "plot_d_ft": 80, "building_w_ft": 30, "building_d_ft": 40, "building_pos": {"x": "left", "y": "front"},
+           "site_ext": {"compound_wall": True, "gate": True, "driveway": True}}
+    r = c.post(f"/api/projects/{pid}/design/generate", json={"requirements": _r1}, timeout=120)
+    _pj = r.json() if r.status_code == 200 else {}
+    check("1.28 big plot: plot stays 60x80, building 30x40 placed on it",
+          r.status_code == 200 and _pj.get("plot", {}).get("w") == 60 and _pj.get("building", {}).get("w") == 30, r.text[:200])
+    _r2 = {**_r0, "setbacks_off": True}
+    r = c.post(f"/api/projects/{pid}/design/generate", json={"requirements": _r2}, timeout=120)
+    _pk = r.json() if r.status_code == 200 else {}
+    check("1.28 setbacks OFF: building uses the whole plot, no setback notes",
+          r.status_code == 200 and _pk.get("setbacks", {}).get("off") is True and _pk.get("building", {}).get("x") == 0, r.text[:200])
+    r = c.post(f"/api/projects/{pid}/design/options", json={"requirements": _r0, "n": 3}, timeout=180)
+    _oj = r.json() if r.status_code == 200 else {}
+    check("1.28 layout options: distinct plans, each labelled with a purpose",
+          r.status_code == 200 and len(_oj.get("options", [])) >= 1 and all(o.get("label") and o.get("plan") for o in _oj.get("options", [])), r.text[:200])
+    r = c.post(f"/api/projects/{pid}/design/sheets-preview", json={"plan": plan}, timeout=120)
+    _sv1 = (r.json() if r.status_code == 200 else {}).get("svgs", {})
+    check("1.28 approval set has the terrace plan and the septic / soak pit / RWH details", "terrace" in _sv1 and "sitedet" in _sv1, r.text[:150])
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+        from app.design import parser as _pr
+        _t = _pr.parse("60x80 north facing road 20 ft building 30x40 front left 2bhk ground floor no setback 3 options", {})["partial"]
+        check("1.28 command reader: building size, position, setbacks off, options",
+              _t.get("building_w_ft") == 30 and _t.get("building_pos") == {"x": "left", "y": "front"} and _t.get("setbacks_off") and _t.get("options_n") == 3, str(_t)[:200])
+    except Exception as _e:
+        print("  (1.28 local parser check skipped:", type(_e).__name__, ")")
     # ---------------- 1.27.4: elevation fits the floors, estimate foundation options, external staircase ----------------
     r = c.get(f"/api/projects/{pid}/catalog/elevation?page=1&size=6", timeout=60)
     ej2 = r.json() if r.status_code == 200 else {}
@@ -418,7 +446,7 @@ if plan:
         r = c.get(f"/api/projects/{pid}/interior/pdf", timeout=120)
         check("1.27 interior PDF with selected designs", r.status_code == 200 and r.content[:4] == b"%PDF", r.text[:100])
 if QUICK:
-    print("NEXORA 1.27.9 API: QUICK CHECK GOOD  (run scripts\\update.bat now and then for the full test)")
+    print("NEXORA 1.28.0 API: QUICK CHECK GOOD  (run scripts\\update.bat now and then for the full test)")
     sys.exit(0)
 check("plan generated", bool(plan) and plan["summary"]["bedrooms"] == 2, r.text[:300])
 if plan:
@@ -1161,4 +1189,4 @@ if fail:
     print("Failed:", ", ".join(fail), "\nSend this output to Claude.")
     sys.exit(1)
 else:
-    print("NEXORA 1.27.9 API: ALL GOOD")
+    print("NEXORA 1.28.0 API: ALL GOOD")

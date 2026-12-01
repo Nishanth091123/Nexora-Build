@@ -121,7 +121,8 @@ def clean_plan(plan: dict) -> dict:
     # 1.27.7 site items on the site plan (septic / UGD, sump, rain-water pit, gate)
     _st = plan.get("site")
     if isinstance(_st, dict):
-        plan["site"] = {k: bool(_st.get(k, True)) for k in ("sump", "rwh", "gate")} | {"ugd": bool(_st.get("ugd"))}
+        plan["site"] = {k: bool(_st.get(k, True)) for k in ("sump", "rwh", "gate")} | {"ugd": bool(_st.get("ugd")), "compound_wall": bool(_st.get("compound_wall")), "driveway": bool(_st.get("driveway")),
+                                                                                         "landscaping": bool(_st.get("landscaping")), "borewell": bool(_st.get("borewell"))}
         if _st.get("sump_l"):
             try:
                 plan["site"]["sump_l"] = max(500, min(20000, int(_st["sump_l"])))

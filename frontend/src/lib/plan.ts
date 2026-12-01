@@ -13,7 +13,7 @@ export type Level = { name: string; stilt: boolean; rooms: Room[]; openings: Ope
 export type Setbacks = {
   rule: string; area_type: string; road_width_m: number; corner: boolean; height_m: number; max_height_m: number;
   m: Record<string, number>; ft: Record<string, number>; buildable: { x: number; y: number; w: number; d: number };
-  coverage_pct: number; notes: string[];
+  coverage_pct: number; notes: string[]; off?: boolean;
 };
 export type Plan = {
   version: number; units: string; plot: { w: number; d: number; poly?: number[][]; info?: any; edges?: string[] }; facing: string;
@@ -21,7 +21,7 @@ export type Plan = {
   building: { x: number; y: number; w: number; d: number }; floor_height_ft: number; levels: Level[];
   roof_sheets?: any[];
   ext_stair?: { on: boolean; side: "left" | "right"; w: number; floors: number; risers: number; len: number };
-  keyplan?: any; column_addon?: any;
+  keyplan?: any; column_addon?: any; site?: any;
   notes: string[]; requirements: any; warnings: string[]; opening_specs?: Record<string, { w_ft?: number; h_ft?: number; material?: string }>; finishes?: Record<string, string>;
   summary: { levels: number; builtup_sqft: number; carpet_sqft: number; bedrooms: number; toilets: number; kitchens: number };
 };

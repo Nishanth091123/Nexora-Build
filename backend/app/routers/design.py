@@ -132,6 +132,39 @@ def generate_plan(project_id: int, body: GenIn, user: User = Depends(get_current
         raise HTTPException(400, f"Invalid requirements: {e}")
 
 
+class OptionsIn(BaseModel):
+    requirements: dict
+    n: int = 3
+    spec_level: str = "standard"
+    state: str = DEFAULT_STATE
+
+
+@router.post("/projects/{project_id}/design/options")
+def layout_options(project_id: int, body: OptionsIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """1.28 – several different good layouts for the same plot and rooms, ranked, each with a purpose and a rough estimate."""
+    require_any(db, user, project_id, ("design",))
+    from ..design import options as opt
+    try:
+        res = opt.generate_options(body.requirements, body.n)
+    except LayoutError as e:
+        raise HTTPException(422, {"message": "The rooms do not fit this plot after setbacks", "questions": e.questions,
+                                  "suggestions": e.suggestions})
+    except SetbackError as e:
+        raise HTTPException(422, {"message": str(e), "questions": [str(e)]})
+    except (KeyError, TypeError, ValueError) as e:
+        raise HTTPException(400, f"Invalid requirements: {e}")
+    for o in res["options"]:
+        try:
+            q = quick_estimate(db, o["plan"], body.spec_level, body.state)
+            o["estimate_total"] = q["totals"]["grand_total"]
+            o["cost_per_sqft"] = q["totals"]["cost_per_sqft"]
+        except HTTPException:
+            o["estimate_total"] = o["cost_per_sqft"] = None
+        s_ = o["plan"].get("summary") or {}
+        o["summary"] = {k: s_.get(k) for k in ("builtup_sqft", "carpet_sqft", "bedrooms", "toilets")}
+    return res
+
+
 class PlanIn(BaseModel):
     plan: dict
 

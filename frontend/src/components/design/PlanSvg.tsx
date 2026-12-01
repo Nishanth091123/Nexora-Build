@@ -94,7 +94,7 @@ export default function PlanSvg({ plan, level, editable = false, selected, onSel
       <rect x={0} y={0} width={plot.w} height={plot.d} fill="url(#hatch)" stroke="#334155" strokeWidth="0.25" />
       <rect x={b.x} y={Y(b.y + b.d)} width={b.w} height={b.d} fill="white" />
       {editable && <rect x={b.x} y={Y(b.y + b.d)} width={b.w} height={b.d} fill="url(#grid1)" />}
-      <rect x={b.x} y={Y(b.y + b.d)} width={b.w} height={b.d} fill="none" stroke="#f97316" strokeWidth="0.18" strokeDasharray="0.8 0.5" />
+      {!(sb as any).off && (() => { const sbb = sb.buildable || b; return <rect x={sbb.x} y={Y(sbb.y + sbb.d)} width={sbb.w} height={sbb.d} fill="none" stroke="#f97316" strokeWidth="0.18" strokeDasharray="0.8 0.5" />; })()}
 
       {/* rooms */}
       {rooms.map((r) => {
@@ -160,10 +160,10 @@ export default function PlanSvg({ plan, level, editable = false, selected, onSel
         <text x={b.x + b.w / 2} y={-3.8} textAnchor="middle" fill="#334155">{`${b.w}'`} building</text>
         <line x1={plot.w + 3.2} y1={Y(b.y)} x2={plot.w + 3.2} y2={Y(b.y + b.d)} stroke="#64748b" strokeWidth="0.08" />
         <text x={plot.w + 4.2} y={Y(b.y + b.d / 2)} fill="#334155" transform={`rotate(90 ${plot.w + 4.2} ${Y(b.y + b.d / 2)})`} textAnchor="middle">{`${b.d}'`}</text>
-        {sb.ft.front > 0 && <text x={plot.w / 2} y={D - b.y / 2 + fs * 0.3} textAnchor="middle">front {sb.ft.front}' ({sb.m.front} m)</text>}
-        {sb.ft.rear > 0 && <text x={plot.w / 2} y={(plot.d - b.y - b.d) / 2 + fs * 0.3} textAnchor="middle">rear {sb.ft.rear}'</text>}
-        {sb.ft.left > 0 && <text x={b.x / 2} y={D / 2} textAnchor="middle" transform={`rotate(-90 ${b.x / 2} ${D / 2})`}>side {sb.ft.left}'</text>}
-        {sb.ft.right > 0 && <text x={plot.w - sb.ft.right / 2} y={D / 2} textAnchor="middle" transform={`rotate(90 ${plot.w - sb.ft.right / 2} ${D / 2})`}>side {sb.ft.right}'</text>}
+        {b.y > 0.1 && <text x={plot.w / 2} y={D - b.y / 2 + fs * 0.3} textAnchor="middle">front {Math.round(b.y * 100) / 100}' ({Math.round(b.y * 0.3048 * 100) / 100} m)</text>}
+        {plot.d - b.y - b.d > 0.1 && <text x={plot.w / 2} y={(plot.d - b.y - b.d) / 2 + fs * 0.3} textAnchor="middle">rear {Math.round((plot.d - b.y - b.d) * 100) / 100}'</text>}
+        {b.x > 0.1 && <text x={b.x / 2} y={D / 2} textAnchor="middle" transform={`rotate(-90 ${b.x / 2} ${D / 2})`}>side {Math.round(b.x * 100) / 100}'</text>}
+        {plot.w - b.x - b.w > 0.1 && <text x={plot.w - (plot.w - b.x - b.w) / 2} y={D / 2} textAnchor="middle" transform={`rotate(90 ${plot.w - (plot.w - b.x - b.w) / 2} ${D / 2})`}>side {Math.round((plot.w - b.x - b.w) * 100) / 100}'</text>}
         <text x={-M + 0.6} y={D + 0.8} fill="#334155">{`Plot ${plot.w}' × ${plot.d}'`}</text>
       </g>}
 
