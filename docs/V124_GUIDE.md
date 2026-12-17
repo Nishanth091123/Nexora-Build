@@ -136,3 +136,42 @@ Design → Drawing Sheets → "Optional drawings (add only if the client asks)".
 - Floor plans: no "CAR" text over "CAR PARKING"; room labels (STAIRCASE etc.) move clear of opening marks (O1, W4...). Section A-A labels bigger / wrapped.
 - Site plan shows septic tank, soak pit, sump and RWH pit (or "connection to UGD"), gate label; terrace plan, septic / soak pit / RWH details, parking row and graphic scale bars added to the A1 sheet (and its DXF).
 - Design page: new "Elevation Styles" tab (1,600 styles drawn on the saved building) – "Use this elevation" saves a new version and reopens it.
+
+## 1.28.2 – narrow plot: staircase at the entrance with the common toilet under it
+- Type e.g. "41 ft long 17 ft wide, hall, 2 bedroom, staircase in front, toilet below the staircase, back door, no kitchen, no attached toilet, south facing, road 10 ft, ground floor, no setbacks" (Tamil words also read: நீளம்/அகலம், கீழே டாய்லெட், கிச்சன் வேண்டாம், அட்டாச்சு டாய்லெட் கிடையாது).
+- New narrow-plot layout (14–22 ft wide, single floor): staircase + toilet under its upper flight and the hall in front, bedrooms behind with a 3'-6" passage to a BACK DOOR. 2–3 options via "Layout options".
+- "Back door" is now a general instruction (rear wall, passage / hall).
+
+## 1.28.3 – architect plan for narrow single-floor plots
+Plot 15–22 ft wide, 34+ ft long, ground floor, hall + 1–2 bedrooms, common toilet under the stair: the house is built 3 ft short of one side boundary (open strip from the steel gate to the rear yard), 8 ft rear yard left open (kitchen shed later, septic/soak pit/sump), 3 ft internal passage to the back door, bedrooms light from the open strip. Three options (strip east / west / bedroom swap). Steel gate (3 ft) is drawn on the strip. Main door at the stair end of the hall; narrow hall gets a 3 ft window.
+
+## 1.28.4 – narrow plot: smaller hall, unequal bedrooms
+Hall 8 x 13.5 ft (was 14), stair 6 x 7, toilet under stair 6 x 6.5; the two bedrooms are no longer equal (master about 58 % of the back depth: 11 x 11.5 + 11 x 8; with a 6 ft rear yard 11 x 12.5 + 11 x 9). Four variants (strip east / west / big bedroom at rear / 6 ft rear yard); near-copies are merged by the options engine.
+
+## 1.28.5 – back door fix (narrow plot)
+The 2'-6" back door is now cut in the rear wall at the end of the 3 ft passage (it was silently dropped before because the wall is only 3 ft long).
+
+## 1.28.6 – porch + staircase + toilet under stair OUTSIDE the hall (narrow plot)
+Porch at the front, the staircase beside it, the common toilet under the staircase (door from the stair / porch side, never into the hall); the hall is inside behind the porch (main door on the porch), then 3 ft passage to the back door + two unequal bedrooms. Two variants (open side strip east / west).
+
+## 1.28.7 – 17 x 41 is the BUILDING, no setbacks (narrow plot)
+With "no setbacks" the house fills the full 17 ft width: porch + steel gate at the front, staircase beside the porch with the common toilet under it (both outside the main door), hall behind the porch, dining/family space, then two bedrooms side by side (7'-6" and 7'-0" wide, 15 ft deep, rear windows) with a 2'-6" passage between them to the back door. Bedrooms of 7 ft width are accepted only for this layout. Three variants (porch west / porch east = south-east entrance / bedrooms swapped).
+
+## 1.28.8 – four 17 x 41 drawings + single-bedroom version
+Four variants of the 17 x 41 building (porch west / east, bedrooms swapped, deeper bedrooms). With "1 bedroom" the saved width becomes a 5'-6" utility / wash area that carries the back door (kitchen work area later).
+
+## 1.28.9 – porch design on the full 17 x 41 building
+"No setbacks" now gives the porch + stair + toilet-under-stair design (3 ft passage on one side to the back door, bedrooms one behind the other, master at the rear with the rear window) at the full building size, 4 variants. The earlier side-by-side bedroom version is still produced when the text says "bedrooms side by side".
+
+## 1.29.0 – TNCDBR rule book + Tamil Nadu self-certification data
+- The whole TNCDBR 2019 book (consolidated up to 26.10.2026, about 1,000 pieces) is searched by the AI assistant. Ask e.g. "staircase in setback space allowed?", "FSI for self certification", "rain water harvesting rule" - the answer shows the rule number and page as its source. Direct search: Plan Approval tab -> "TNCDBR 2019 rule book".
+- Self-certification data (Plan Approval tab, below the document list): eligibility + portal fee calculator (3500 sq.ft built-up / 2500 sq.ft plot / 7 m G, G+1 / 10 m Stilt+1, +2; fee Rs per sq.ft by local body), 12-document check list, engineer registration documents, setback and splay tables, portal steps, what the approval drawing shows. Owner can edit fees / list / limits (PUT /api/selfcert/reference); stored in the settings table, nothing deleted.
+- API: GET/PUT /api/selfcert/reference, POST /api/selfcert/calc, POST /api/projects/{id}/selfcert/check (uses the plan on screen), GET /api/ai/rulebook?q=.
+- The rule book is a consolidated (non-official) text - confirm with the Government notification / local body.
+
+## 1.29.1 – floors up to G+5 (amended TNCDBR, G.O.(Ms.) No.194 of 26.10.2026)
+- Height limit now 14 m (GF+2 / Stilt+3) under Rule 35(1)(a); EWS areas 10 m. Taller buildings up to 19.5 m (stilt+5 / G+5) follow Rule 35(1)(b): road 9 m or more (30 ft road for a 40 x 60 plot is fine; a 20 ft road is 6.1 m - not enough), front by road width, side and rear 2.5 m (14-16 m) or 3.0 m (16-19.5 m). Above 19.5 m = High Rise (not supported).
+- Self-certification: maximum 2 dwelling units; minimum road 1.5 m (continuous / EWS) or 3 m (other areas).
+
+## 1.29.2 – rule-book questions go to the book
+Questions like "staircase in setback space allowed? 30x40" or "sunshade projection in setback" are answered from TNCDBR (Rule 28 etc., with page) instead of the setback calculator asking for a road width. A plain "setback for 30x40, road 20 ft, G+1" still uses the calculator.

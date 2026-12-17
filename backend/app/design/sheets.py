@@ -593,6 +593,8 @@ def floor_plan(plan: dict, li: int) -> Dwg:
 def gate_x(plan: dict, bx0: float, W: float) -> float:
     """Left end of the 10 ft gate: at the left corner on a normal plot, in line with the building on a big plot."""
     b = plan["building"]
+    if (plan.get("site") or {}).get("gate_x") is not None:   # 1.28.3 explicit gate (e.g. a 3 ft steel gate at the open side strip)
+        return float(plan["site"]["gate_x"])
     if W - b["w"] > 12:
         return max(0.5, min(bx0 + 1.0, W - 10.5))
     return 0.5
@@ -617,7 +619,7 @@ def site_items(plan: dict, bx0: float, bx1: float, by0: float, by1: float) -> tu
         items.append({"kind": "sump", "w": 3.94, "d": 3.94, "label": f"SUMP {sump_l:g} L"})
     if site.get("rwh", True):
         items.append({"kind": "rwh", "w": 3.3, "d": 3.3, "round": True, "label": "RAIN WATER PIT 1.0 m dia", "alts": [(2.6, "RAIN WATER PIT 0.8 m dia")]})
-    gate_w = 10.0 if site.get("gate", True) else 0.0
+    gate_w = float(site.get("gate_w") or 10.0) if site.get("gate", True) else 0.0
     gx = gate_x(plan, bx0, W) if gate_w else 0.5
     es = plan.get("ext_stair") or {}
     rx0 = bx1 + (float(es.get("w", 0)) if es.get("on") and es.get("side") == "right" else 0.0)
@@ -658,7 +660,7 @@ def site_items(plan: dict, bx0: float, bx1: float, by0: float, by1: float) -> tu
         notes.append("Sewage: connection to the underground drainage (UGD) – no septic tank drawn.")
     else:
         notes.append("Septic tank + soak pit: keep ≥ 1 m from the boundary / 7.5 m from any well, confirm with the local body.")
-    return placed, notes + (["Gate 10 ft at the front."] if gate_w else [])
+    return placed, notes + ([f"Gate {gate_w:g} ft at the front."] if gate_w else [])
 
 
 def site_plan(plan: dict) -> Dwg:
@@ -707,19 +709,20 @@ def site_plan(plan: dict) -> Dwg:
         site_ = plan.get("site") or {}
         gate_on = site_.get("gate", True)
         gx_ = gate_x(plan, bx0, plot["w"]) if gate_on else 0.5
+        gw_ = float(site_.get("gate_w") or 10.0)
         if site_.get("driveway") and gate_on and by0 > 2.5:   # optional external work
-            d.rect(gx_, 0.0, 10.0, by0, "HATCH", "#f4f4f5", 0)
-            d.text(gx_ + 5.0, by0 / 2, "DRIVEWAY", 0.5, layer="ROOMTEXT", bold=True)
+            d.rect(gx_, 0.0, gw_, by0, "HATCH", "#f4f4f5", 0)
+            d.text(gx_ + gw_ / 2, by0 / 2, "DRIVEWAY", 0.5, layer="ROOMTEXT", bold=True)
         if site_.get("compound_wall"):   # optional: drawn only when the owner wants it in the scope / estimate
             W_, D_ = plot["w"], plot["d"]
-            gl, gr = (gx_, gx_ + 10.0) if gate_on else (0.0, 0.0)
+            gl, gr = (gx_, gx_ + gw_) if gate_on else (0.0, 0.0)
             for (x1_, y1_, x2_, y2_) in ((0, 0, gl, 0), (gr, 0, W_, 0), (0, 0, 0, D_), (W_, 0, W_, D_), (0, D_, W_, D_)):
                 if abs(x2_ - x1_) + abs(y2_ - y1_) > 0.01:
                     d.line(x1_, y1_, x2_, y2_, "BUILDING")
             d.text(W_ / 2, D_ - 1.0, "COMPOUND WALL", 0.5, layer="ROOMTEXT", bold=True)
         if gate_on:
-            d.line(gx_, 0.0, gx_ + 10.0, 0.0, "SETBACK")
-            d.text(gx_ + 5.0, -0.9, "GATE (10 ft)", 0.5, layer="ROOMTEXT", bold=True)
+            d.line(gx_, 0.0, gx_ + gw_, 0.0, "SETBACK")
+            d.text(gx_ + gw_ / 2, -0.9, f"GATE ({gw_:g} ft)" if gw_ > 3.5 else f"STEEL GATE ({gw_:g} ft)", 0.5, layer="ROOMTEXT", bold=True)
         cand = [(max(by0, 0) * plot["w"], plot["w"] / 2, by0 / 2, min(by0, plot["w"])),
                 (max(plot["d"] - by1, 0) * plot["w"], plot["w"] / 2, (by1 + plot["d"]) / 2, min(plot["d"] - by1, plot["w"])),
                 (max(bx0, 0) * (by1 - by0), bx0 / 2, (by0 + by1) / 2, min(bx0, by1 - by0)),

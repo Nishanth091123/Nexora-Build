@@ -106,6 +106,15 @@ def kb(category: str = "", q: str = "", user: User = Depends(get_current_user)):
     return [e for e in knowledge.entries() if not category or e["category"] == category]
 
 
+@router.get("/rulebook")
+def rulebook_search(q: str = "", k: int = 6, user: User = Depends(get_current_user)):
+    """Search the TNCDBR 2019 rule book (rule number + page for every hit)."""
+    from ..ai import rulebook
+    if not rulebook.available():
+        return {"available": False, "hits": []}
+    return {"available": True, "source": rulebook.SOURCE, "hits": rulebook.search(q, k=max(1, min(k, 12)), min_score=3.0) if q.strip() else []}
+
+
 class CalcIn(BaseModel):
     kind: str
     params: dict = {}

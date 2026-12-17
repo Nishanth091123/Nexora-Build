@@ -137,8 +137,9 @@ def approval_site_plan(plan: dict, info: dict) -> Dwg:
     if (plan.get("site") or {}).get("gate", True):   # gate gap in the front boundary, label between plot and road
         from ..design.sheets import gate_x
         _gx = gate_x(plan, bx0, P["w"])
-        d.line(_gx, 0.0, _gx + 10.0, 0.0, "SETBACK")
-        d.text(_gx + 5.0, -1.9, "GATE (10 ft)", 0.7, layer="DIM", bold=True)
+        _gw = float((plan.get("site") or {}).get("gate_w") or 10.0)
+        d.line(_gx, 0.0, _gx + _gw, 0.0, "SETBACK")
+        d.text(_gx + _gw / 2, -1.9, f"GATE ({_gw:g} ft)" if _gw > 3.5 else f"STEEL GATE ({_gw:g} ft)", 0.7, layer="DIM", bold=True)
     # services: septic tank + soak pit (or UGD), sump, RWH pit – placed in the free yard like the sheet-set site plan
     from ..design.sheets import site_items
     plan_ = {**plan, "site": {**(plan.get("site") or {}), "rwh": bool(info.get("rwh", True)), "sump": info.get("sump") is not False}}
@@ -349,7 +350,7 @@ def approval_pdf(plan: dict, project: dict, info: dict, meta: dict, style: str =
         rows += [[f"   {u['name']} (carpet)", f"{u['carpet_sqft']:,.0f}", f"{u['carpet_sqft'] * FT_M ** 2:,.2f}"]
                  for u in r.get("units") or []]  # 1.19 unit-wise
     rows += [["Total built-up", f"{area['total_builtup_sqft']:,.0f}", f"{area['total_builtup_m2']:,.2f}"],
-             ["FSI / coverage", f"{area['fsi']}", f"{area['coverage_pct']}%"]]
+             ["FSI achieved / permitted (max 2.0)", f"{area['fsi']}", f"{area['coverage_pct']}% coverage"]]
     if area.get("parking"):
         rows.append(["Parking provided", str(area["parking"]), ""])
     rows += [[f"Sheet roof – {rs['level']}", f"{rs['covered_sqft']:,.0f}", f"{rs['covered_sqft'] * FT_M ** 2:,.2f}"]
@@ -370,7 +371,7 @@ def approval_pdf(plan: dict, project: dict, info: dict, meta: dict, style: str =
     c.setFont("Helvetica-Bold", 8.5)
     c.drawString(tx + 3 * mm, y - 4.5 * mm, "SCHEDULE OF DOORS & WINDOWS")
     y = table(tx + 3 * mm, y - 6 * mm, ["Mark", "Type", "Size (W x H)", "Nos"],
-              [[s["mark"], s["label"], s["size"], s["count"]] for s in sched][:12], [16 * mm, 62 * mm, 64 * mm, 22 * mm])
+              [[s["mark"], s["label"], _size_ft_m(s["size"]), s["count"]] for s in sched][:12], [16 * mm, 50 * mm, 76 * mm, 22 * mm])
     y -= 3 * mm
     # notes
     c.setFillColor(colors.black)
@@ -426,6 +427,19 @@ def approval_pdf(plan: dict, project: dict, info: dict, meta: dict, style: str =
     c.showPage()
     c.save()
     return buf.getvalue()
+
+
+def _size_ft_m(size: str) -> str:
+    """1.29.0 (DTCP drawing format): '3\'-0" x 7\'-0"' -> '3\'-0" x 7\'-0"  (0.91 x 2.13 m)'. Unreadable sizes stay as they are."""
+    import re
+    m = re.findall(r"(\d+)\s*'\s*-?\s*(\d+)?", str(size))
+    if len(m) < 2:
+        return str(size)
+    try:
+        w, h = [(int(a) * 12 + int(b or 0)) * 0.0254 for a, b in m[:2]]
+    except ValueError:
+        return str(size)
+    return f"{size}  ({w:.2f} x {h:.2f} m)"
 
 
 def approval_dxf(plan: dict, info: dict, project: dict) -> bytes:

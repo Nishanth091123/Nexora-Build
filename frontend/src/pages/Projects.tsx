@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import OwnerDelete from "../components/OwnerDelete";
 import PermitChecklist from "../components/PermitChecklist";
+import SelfCertPanel from "../components/SelfCertPanel";
 import {
   Activity, BadgeCheck, CalendarRange, CheckCircle2, ClipboardList, Clock, FileText, Flag, FolderKanban,
   Image as ImageIcon, LayoutDashboard, ListChecks, MapPin, Pencil, Plus, Search, Settings as SettingsIcon,
@@ -297,7 +298,7 @@ export default function Projects() {
       {tab === "tasks" && (p ? <Card title={t("Task Management")} icon={<ListChecks size={20} />}><TasksPanel projectId={p.id} canEdit={canWrite} team={detail?.team || []} /></Card> : <Empty text="Select a project" />)}
       {tab === "milestones" && (p ? <Card title={`${t("Milestones")} & ${t("Project Timeline (Gantt Chart)")}`} icon={<Flag size={20} />}><ScheduleEditor projectId={p.id} canEdit={canWrite} /></Card> : <Empty text="Select a project" />)}
       {tab === "approvals" && (p ? <Card title={t("Approvals")} icon={<BadgeCheck size={20} />}><ApprovalsPanel projectId={p.id} canRequest={canWrite} canDecide={user?.role === "owner"} meName={user?.full_name} team={detail?.team || []} /></Card> : <Empty text="Select a project" />)}
-      {tab === "permit" && (p && p.permissions?.approval ? <PermitChecklist pid={p.id} canEdit={!!p.permissions?.approval} /> : <Empty text="Select a project" />)}
+      {tab === "permit" && (p && p.permissions?.approval ? <><PermitChecklist pid={p.id} canEdit={!!p.permissions?.approval} /><SelfCertPanel /></> : <Empty text="Select a project" />)}
       {tab === "activity" && activityCard(true)}
       {tab === "settings" && (detailsCard || <Empty text="Select a project" />)}
 

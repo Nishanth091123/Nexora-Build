@@ -144,12 +144,18 @@ def _big_plot(t: str, d: dict, understood: list) -> None:
 def _extras(d: dict) -> dict:
     """1.28 keys passed to the layout engine (only when asked)."""
     out = {}
+    if d.get("wc_under_stair"):
+        out["wc_under_stair"] = True
+    if d.get("back_door"):
+        out["back_door"] = True
     if d.get("building_w_ft") and d.get("building_d_ft"):
         out["building_w_ft"], out["building_d_ft"] = d["building_w_ft"], d["building_d_ft"]
     if d.get("building_pos"):
         out["building_pos"] = d["building_pos"]
     if d.get("setbacks_off"):
         out["setbacks_off"] = True
+    if d.get("side_by_side"):
+        out["side_by_side"] = True
     if d.get("options_n"):
         out["options_n"] = d["options_n"]
     if d.get("site_ext"):
@@ -157,6 +163,41 @@ def _extras(d: dict) -> dict:
     if d.get("plot_cent"):
         out["plot_cent"] = d["plot_cent"]
     return out
+
+
+_ST = r"(?:stair\w*|ஸ்டே\S*|ஸ்டெ\S*|படிக்கட்டு\S*|padikattu|metti)"
+_WC = r"(?:toilet\w*|\bwc\b|bath\s*room|டாய்லெட்\S*|கழிவறை\S*)"
+_UN = r"(?:under|below|beneath|keezh\w*|kizh\w*|கீழ\S*|அடியில்)"
+
+
+def _narrow_words(t: str, d: dict, understood: list) -> None:
+    """1.28.2: toilet under the staircase, back door, no kitchen / no attached toilet written as a plain negative."""
+    if re.search(_WC + r"[^.;]{0,50}?" + _UN + r"[^.;]{0,25}?" + _ST, t) or re.search(_ST + r"[^.;]{0,25}?" + _UN + r"[^.;]{0,40}?" + _WC, t) \
+            or re.search(_UN + r"[^.;]{0,15}?" + _ST + r"[^.;]{0,15}?" + _WC, t):
+        d["wc_under_stair"] = True
+        understood.append("Common toilet UNDER the staircase (staircase at the entrance)")
+    if re.search(r"side[ -]?by[ -]?side|பக்கத்து\S*\s*பக்க", t):
+        d["side_by_side"] = True
+    ml = re.search(r"(\d+(?:\.\d+)?)\s*(?:ft|feet|foot|')?\s*(?:long|length|நீளம்)", t)
+    mw = re.search(r"(\d+(?:\.\d+)?)\s*(?:ft|feet|foot|'|அடி)?\s*(?:wide|width|அகலம்)", t)
+    if ml is None:
+        ml = re.search(r"(\d+(?:\.\d+)?)\s*அடி\s*நீளம்", t)
+    if ml and mw and not re.search(r"building|house|veedu|வீடு|கட்டிடம்", t[max(0, ml.start() - 25):ml.start()]):
+        d["plot_w_ft"], d["plot_d_ft"] = float(mw.group(1)), float(ml.group(1))
+        d["_lw"] = True
+        understood.append(f"Plot {mw.group(1)} ft wide (road frontage) × {ml.group(1)} ft long (depth)")
+    if re.search(r"(?:back|rear)\s*(?:side\s*)?(?:door|entrance|exit)|பின்\w*\s*(?:பக்க\w*\s*)?(?:டோர்|கதவு|வாசல்)|pinn?adi\s*(?:side\s*)?door|back\s*side\s*la\s*door", t):
+        d["back_door"] = True
+        understood.append("Back door on the rear wall")
+    if re.search(r"\bno\s+kitchen|without\s+(?:a\s+)?kitchen|kitchen\s*(?:venda\w*|illa\w*|vendam)|கிச்சன்\s*(?:வேண்டாம்|இல்ல\w*|கிடையாது)|சமையல\w*\s*(?:வேண்டாம்|இல்ல\w*)", t):
+        d["kitchen"] = False
+        understood.append("No kitchen in the house (kitchen to be built later at the back)")
+    if re.search(r"no\s+attached|without\s+attached|attached\s*(?:toilet\w*\s*)?(?:venda\w*|illa\w*|vendam)|அட்டாச்\S*\s*(?:டாய்லெட்\S*\s*)?(?:வேண்டாம்|இல்ல\w*|கிடையாது)", t):
+        d["attached_count"] = 0
+        d["_no_att"] = True
+        d["attached"] = False
+        d.setdefault("_explicit", []).append("attached_count")
+        understood.append("No attached toilet")
 
 
 def parse(text: str, defaults: dict | None = None) -> dict:
@@ -170,10 +211,11 @@ def parse(text: str, defaults: dict | None = None) -> dict:
     # 1.28 large plot / building size & position / setbacks off / options / external works
     _big_plot(t, d, understood)
     t = d.pop("_t_clean", t)
+    _narrow_words(t, d, understood)
 
     # plot size
     m = re.search(r"(\d+(?:\.\d+)?)\s*(?:ft|feet|foot|')?\s*(?:x|by)\s*(\d+(?:\.\d+)?)\s*(?:(ft|feet|foot|'|mtrs?|meters?|metres?|m)(?![a-z]))?", t)
-    if m:
+    if m and not d.get("_lw"):
         a, b = float(m.group(1)), float(m.group(2))
         unit = m.group(3) or "ft"
         if unit.startswith("m") and unit not in ("ft",):
@@ -260,7 +302,7 @@ def parse(text: str, defaults: dict | None = None) -> dict:
     COM = r"(?:common|comman|காமன்)"
     ma = re.search(NUM + r"\s*" + ATT + r"\s*" + TOI, t) or re.search(ATT + r"\s*" + TOI + r"\s*(?:x|=|:)?\s*" + NUM + r"(?!\d)", t)
     mc = re.search(NUM + r"\s*" + COM + r"\s*" + TOI, t) or re.search(COM + r"\s*" + TOI + r"\s*(?:x|=|:)?\s*" + NUM + r"(?!\d)", t)
-    if re.search(ATT, t):
+    if re.search(ATT, t) and not d.get("_no_att"):
         d["attached"] = True
         if ma and _num(ma.group(1)) is not None:
             d["attached_count"] = int(_num(ma.group(1)))
@@ -282,7 +324,7 @@ def parse(text: str, defaults: dict | None = None) -> dict:
         d["external_stair"] = True
         understand_ = "Staircase OUTSIDE the building (external, to the terrace) – no stair room inside"
         understood.append(understand_)
-    elif re.search(r"\bstair\w*|\bsteps\b|படிக்கட்டு|padikattu|\bmetti", t) and not re.search(r"\bno\s+stair|without\s+stair|stair\w*\s+(?:venda|vendam)", t):
+    elif re.search(r"\bstair\w*|\bsteps\b|படிக்கட்டு|ஸ்டேர்|ஸ்டெப்|padikattu|\bmetti", t) and not re.search(r"\bno\s+stair|without\s+stair|stair\w*\s+(?:venda|vendam)", t):
         d["staircase_asked"] = True
         understood.append("Staircase (kept even on a ground-floor-only plan)")
 

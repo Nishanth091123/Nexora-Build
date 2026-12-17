@@ -105,10 +105,42 @@ KB: list[tuple[str, str, str, str, str, str, str]] = [
     ("tncdbr-setback", "code", "Tamil Nadu setbacks (TNCDBR 2019)", "தமிழ்நாடு செட்பேக்",
      "setback tncdbr front side rear setback road width tamil nadu building rules dtcp cmda செட்பேக் vidu",
      "Tamil Nadu Combined Development and Building Rules 2019 fix the front setback from the road width and the "
-     "side / rear setbacks from plot size and building height, plus FSI and plot coverage limits. Nexora's design "
+     "side / rear setbacks from plot size and building height, plus FSI and plot coverage limits. Up to 14 m (GF+2 / Stilt+3) Rule 35(1)(a) applies; 14 m to 19.5 m (up to G+5) Rule 35(1)(b) needs a road of 9 m or more and 2.5 m (14-16 m) / 3.0 m (16-19.5 m) side and rear setbacks; above 19.5 m the High Rise rules (Rule 39). Nexora's design "
      "engine applies these automatically – ask 'setback for 30x40, 20 ft road, G+1' to see the exact numbers. "
      "Always confirm with the local body (DTCP / CMDA / corporation) before submitting.",
      "TNCDBR 2019 (G.O. Ms. No. 18, 2019)"),
+    ("selfcert-eligibility", "code", "Tamil Nadu self-certification – who can use it", "சுய சான்று – யார் பயன்படுத்தலாம்",
+     "self certification self-certified eligibility limit 3500 2500 sq ft 7 m 10 m stilt noc gis dtcp single window swp permit சுய சான்று",
+     "Tamil Nadu self-certification (DTCP Single Window Portal, onlineppa.tn.gov.in/SWP-web): Ground floor or G+1 up to 7 m "
+     "height, Stilt+1 / Stilt+2 up to 10 m height, maximum 2 dwelling units (TNCDBR Rule 2(105-B)), total built-up up to 3500 sq.ft on a plot up to 2500 sq.ft. Plot must be in "
+     "an approved or regularised layout, a subdivided site, or registered on or before 20.10.2016. If the GIS check shows that "
+     "any NOC is required (e.g. Coastal Regulation Zone) use the normal Building Plan Permission module instead. A wrong local "
+     "body selection makes the permit invalid and the fee is not refunded.",
+     "Self-certification material supplied by the owner; TNCDBR 2019 Rule 6(1-A)"),
+    ("selfcert-documents", "code", "Self-certification – documents to upload", "சுய சான்று – ஆவணங்கள்",
+     "self certification documents checklist concept plan patta aadhaar gps photo site map fmb ec owner photo sign check list ஆவணங்கள்",
+     "12 documents: 1 Concept plan, 2 Owner document (deed), 3 Plot approval / approved layout, 4 Patta in the owner's name, "
+     "5 GPS map camera photo of the site, 6 Site map, 7 Owner Aadhaar card, 8 Owner photo, 9 Aadhaar-linked phone number, "
+     "10 Owner signature, 11 FMB (optional), 12 EC (optional). Keep all documents clear and valid, details matching across "
+     "documents, upload PDF/JPG as per the portal guidelines and keep the originals. Engineer (professional) registration needs "
+     "photo, active phone, PAN card, active e-mail, degree certificate and an experience certificate.",
+     "Self-certification document check list (owner supplied)"),
+    ("selfcert-fees", "code", "Self-certification approval fee per sq.ft", "சுய சான்று – கட்டணம்",
+     "self certification fee approval fee per sq ft corporation municipality town panchayat village panchayat rate கட்டணம்",
+     "Fee per sq.ft of built-up area: Special Grade 'A' Municipal Corporations Rs 88; Special Grade 'B' Corporations Rs 84; "
+     "Selection Grade Corporations Rs 79; Grade I & II Corporations Rs 74; Special & Selection Grade Municipalities Rs 74; "
+     "Grade I & II Municipalities Rs 70; Special Grade Town Panchayats Rs 70; Selection Grade TP Rs 65; Grade I TP Rs 55; "
+     "Grade II TP Rs 45; Village Panchayats Rs 37 (later categories: A Rs 27, B Rs 25, C Rs 22, D Rs 15). Example: 1,200 sq.ft "
+     "in a Grade I Town Panchayat = 1,200 x 55 = Rs 66,000. Confirm the latest rate on the portal.",
+     "Self-certification approval fee table (owner supplied)"),
+    ("selfcert-steps", "code", "Self-certification – portal steps", "சுய சான்று – படிகள்",
+     "self certification steps portal login create e-sign aadhaar payment permit order download plot details building details",
+     "Login -> Self Certification -> Create -> agree -> applicant details -> plot details (district, taluk, village, local body, "
+     "survey number, plot category) -> GIS / NOC check -> building details (type, purpose, areas, floors, FSI, height, surroundings, "
+     "setbacks front / side1 / side2 / rear in metres) -> upload documents -> self-declaration -> e-sign permit letter and building "
+     "plan drawing letter with Aadhaar OTP -> pay fee -> download permit order, building plan drawing letter, fees receipt, "
+     "inspection letter.",
+     "DTCP Single Window Portal user manual (owner supplied)"),
     ("is875-loads", "code", "Design loads for houses", "வடிவமைப்பு சுமைகள்",
      "live load dead load floor load terrace load wind earthquake is 875 is 1893 seismic zone load",
      "IS 875 (Part 2):1987 imposed loads for residential buildings: rooms, kitchens, toilets 2.0 kN/m²; stairs, "

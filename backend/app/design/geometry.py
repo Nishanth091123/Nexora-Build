@@ -153,7 +153,7 @@ def place_free(w: dict, width: float, ops: list[dict], gap: float = 1.0, prefer_
         cur = max(cur, b1)
     if a1 - 0.5 > cur:
         free.append((cur, a1 - 0.5))
-    mid = (a1 - 0.75 - width / 2) if prefer_end else (a0 + a1) / 2
+    mid = (a0 + 0.75 + width / 2) if prefer_end == "low" else ((a1 - 0.75 - width / 2) if prefer_end else (a0 + a1) / 2)
     best = None
     for f0, f1 in free:
         if f1 - f0 + 1e-6 < width:
@@ -172,7 +172,9 @@ def place_free(w: dict, width: float, ops: list[dict], gap: float = 1.0, prefer_
 def place(w: dict, width: float, prefer_end: bool = False) -> dict:
     L = seg_len(w)
     width = min(width, max(1.5, L - 1.0))
-    if prefer_end and L > width + 1.5:
+    if prefer_end == "low" and L > width + 1.5:   # 1.28.3: door at the start of the wall (west / south end)
+        start = 0.75
+    elif prefer_end and L > width + 1.5:
         start = L - width - 0.75
     else:
         start = (L - width) / 2
@@ -329,7 +331,29 @@ def level_openings(lv: dict, level_index: int, building_d: float) -> tuple[list[
             if not front:  # hall behind parking / sit-out: main door between them and the hall
                 front = [w for w in ws if rid in (w["a"], w["b"]) and w["y1"] == w["y2"] and
                          ({by_id.get(w["a"], {}).get("type"), by_id.get(w["b"], {}).get("type")} & {"parking", "sitout"})]
-            if front and door_on_wall(rid, "main_door", 3.5, 7, [max(front, key=seg_len)]):
+            if front and door_on_wall(rid, "main_door", 3.0 if lv.get("narrow") else 3.5, 7, [max(front, key=seg_len)], prefer_end=lv.get("main_door_end") or False):
+                break
+    # 1.28.2: back door on the rear wall (kitchen shed / wash area built later behind the house)
+    if level_index == 0 and lv.get("back_door") and not unit_labels:
+        y_rear = max(rr["y"] + rr["d"] for rr in rooms)
+        for t in ("passage", "utility", "hall", "dining"):
+            done = False
+            for r in rooms:
+                if r["type"] != t:
+                    continue
+                rear = [w for w in ws if w["kind"] == "ext" and r["id"] in (w["a"], w["b"]) and w["y1"] == w["y2"]
+                        and abs(w["y1"] - y_rear) < 0.01 and seg_len(w) >= 2.5]
+                if rear and door_on_wall(r["id"], "door", 3.0, 7, [max(rear, key=seg_len)]):
+                    done = True
+                    break
+                if rear and not done and lv.get("narrow"):   # 1.28.5 a 3 ft passage: a 2'-6" door centred on its rear wall
+                    w0 = max(rear, key=seg_len)
+                    dw = min(2.5, seg_len(w0) - 0.5)
+                    xa = min(w0["x1"], w0["x2"]) + (seg_len(w0) - dw) / 2
+                    add(r["id"], "door", 7, {"x1": round(xa, 2), "y1": w0["y1"], "x2": round(xa + dw, 2), "y2": w0["y1"], "w": dw})
+                    done = True
+                    break
+            if done:
                 break
     # 1.24: no hall on the road side (parking + staircase in front) → the main door goes on the staircase lobby's front wall
     if level_index == 0 and not lv.get("stilt") and not unit_labels and not any(o["type"] == "main_door" for o in ops):
@@ -401,17 +425,25 @@ def level_openings(lv: dict, level_index: int, building_d: float) -> tuple[list[
         else:
             warnings.append(f"{lv['name']}: {r['name']} cannot be reached – move it next to a common area.")
 
+    blind = [float(v) for v in (lv.get("blind_x") or [])]   # 1.28.3: a wall built on the plot boundary gets no window
+
+    def _blind(w) -> bool:
+        return abs(w["x1"] - w["x2"]) < 1e-6 and any(abs(w["x1"] - v) < 0.01 for v in blind)
+
     for r in rooms:
         t = r["type"]
         rid = r["id"]
         # windows on the longest external wall
         if t in WIN:
-            ext = [w for w in ws if w["kind"] == "ext" and rid in (w["a"], w["b"]) and seg_len(w) >= WIN[t] + 1]
+            ext = [w for w in ws if w["kind"] == "ext" and rid in (w["a"], w["b"]) and seg_len(w) >= WIN[t] + 1
+                   and not _blind(w)]
             spot = None
             y_front = min(q["y"] for q in rooms)  # 1.20: a living room / bedroom on the road side gets its window on the front
             on_front = lambda w: (t in HABITABLE and w["y1"] == w["y2"] and abs(w["y1"] - y_front) < 0.01)  # noqa: E731
+            win_w = 3 if (t == "hall" and lv.get("narrow")) else WIN[t]   # 1.28.3 narrow house: a 3 ft hall window next to a 3 ft door
+            ext = [w for w in ws if w["kind"] == "ext" and rid in (w["a"], w["b"]) and seg_len(w) >= win_w + 1 and not _blind(w)]
             for w in sorted(ext, key=lambda w: (on_front(w), seg_len(w)), reverse=True):  # 1.15: never on top of the main door / another opening
-                spot = place_free(w, WIN[t], ops)
+                spot = place_free(w, win_w, ops, gap=0.5 if win_w == 3 and t == "hall" else 1.0)
                 if spot:
                     break
             if spot:
@@ -422,7 +454,7 @@ def level_openings(lv: dict, level_index: int, building_d: float) -> tuple[list[
                 warnings.append(f"{lv['name']}: {r['name']} has no outside wall for a window – add a light well / "
                                 f"duct or rearrange.")
         if t == "common_toilet":
-            ext = [w for w in ws if w["kind"] == "ext" and rid in (w["a"], w["b"]) and seg_len(w) >= 3]
+            ext = [w for w in ws if w["kind"] == "ext" and rid in (w["a"], w["b"]) and seg_len(w) >= 3 and not _blind(w)]
             for w in sorted(ext, key=seg_len, reverse=True):
                 spot = place_free(w, 2, ops)
                 if spot:

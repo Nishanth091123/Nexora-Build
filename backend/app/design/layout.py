@@ -1009,6 +1009,12 @@ def generate(req: dict, _probe: bool = False) -> dict:
     from a hall / dining / passage, one passage, small common toilet …). If that is impossible on this plot, nothing is
     changed silently – the user is asked and gets options (one of them: "adjust automatically", which lists every change)."""
     import copy
+    if not _probe:   # 1.28.2: narrow plot, staircase at the entrance with the common toilet under it
+        from . import narrow
+        if narrow.applicable(req):
+            ps = narrow.plans(req)
+            if ps:
+                return ps[0]
     if _probe or any(lv.get("units") for lv in (req.get("levels") or [])):
         return _generate(req, _probe)  # probes / several houses on a floor: one plain pass (fast, no suggestion loop)
     orig = copy.deepcopy(req)

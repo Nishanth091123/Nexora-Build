@@ -98,7 +98,7 @@ except httpx.ConnectError:
         sys.exit("[ERROR] Backend did not start in 2 minutes.")
 check("health", r.status_code == 200 and r.json().get("status") == "ok", r.text)
 _v = tuple(int(x) for x in (r.json().get("version", "0.0").split("-")[0].split(".") + ["0", "0"])[:3] if x.isdigit())
-check("backend is the 1.27 version (not an old one still running)", _v >= (1, 28, 1), r.text)
+check("backend is the 1.27 version (not an old one still running)", _v >= (1, 29, 2), r.text)
 
 login = input("Owner username [nishanth_s]: ").strip() or "nishanth_s"
 pw = getpass.getpass("Owner password (hidden): ")
@@ -445,8 +445,18 @@ if plan:
         check("1.27 interior estimate uses the chosen design", r.status_code == 200 and any(i.get("design_id") == did for i in r.json()["items"]), r.text[:200])
         r = c.get(f"/api/projects/{pid}/interior/pdf", timeout=120)
         check("1.27 interior PDF with selected designs", r.status_code == 200 and r.content[:4] == b"%PDF", r.text[:100])
+    # 1.29.2 – TNCDBR rule book + self-certification data
+    r = c.get("/api/ai/rulebook?q=staircase in setback space&k=3", timeout=60)
+    check("1.29 TNCDBR rule book search (rule number + page)", r.status_code == 200 and r.json().get("available") and len(r.json().get("hits", [])) >= 1
+          and r.json()["hits"][0].get("page"), r.text[:200])
+    r = c.get("/api/selfcert/reference", timeout=30)
+    check("1.29 self-certification reference (12 documents, fee table)", r.status_code == 200 and len(r.json().get("checklist", [])) == 12 and len(r.json().get("fees", [])) >= 11, r.text[:200])
+    r = c.post("/api/selfcert/calc", json={"builtup_sqft": 1200, "plot_sqft": 1200, "floors": 2, "height_m": 6.5, "body": "Grade I Town Panchayats"}, timeout=30)
+    check("1.29 self-certification limits + fee (1200 sq.ft x 55 = 66,000)", r.status_code == 200 and r.json().get("eligible") and r.json()["fee"]["amount"] == 66000, r.text[:300])
+    r = c.post("/api/selfcert/calc", json={"builtup_sqft": 4000, "plot_sqft": 3000, "floors": 3, "height_m": 11}, timeout=30)
+    check("1.29 outside the self-certification limits is reported", r.status_code == 200 and r.json().get("eligible") is False, r.text[:300])
 if QUICK:
-    print("NEXORA 1.28.1 API: QUICK CHECK GOOD  (run scripts\\update.bat now and then for the full test)")
+    print("NEXORA 1.29.2 API: QUICK CHECK GOOD  (run scripts\\update.bat now and then for the full test)")
     sys.exit(0)
 check("plan generated", bool(plan) and plan["summary"]["bedrooms"] == 2, r.text[:300])
 if plan:
@@ -1189,4 +1199,4 @@ if fail:
     print("Failed:", ", ".join(fail), "\nSend this output to Claude.")
     sys.exit(1)
 else:
-    print("NEXORA 1.28.1 API: ALL GOOD")
+    print("NEXORA 1.29.2 API: ALL GOOD")

@@ -119,6 +119,8 @@ def check(plan: dict) -> dict:
         for r in rooms:
             if r["type"] in ("bedroom", "kitchen", "toilet", "common_toilet", "dining") and not r.get("parent"):
                 mw, md = G_MIN.get(r["type"], (0, 0))
+                if lv.get("narrow_bed") and r["type"] == "bedroom":   # 1.28.7 17 ft wide building with no setbacks: bedrooms 7 ft wide (the owner was told)
+                    mw = md = 7.0
                 if min(r["w"], r["d"]) + EPS < min(mw, md):
                     hard.append(f"{nm}: {r['name']} is only {r['w']:g} × {r['d']:g} ft – too small.")
 

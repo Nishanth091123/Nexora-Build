@@ -192,7 +192,7 @@ def _pros_cons(m: dict, rank: list[dict]) -> tuple[str, str]:
     pros.append(f"passage only {m['passage_pct']:g}% of the area" if m["passage_pct"] <= 6 else "")
     pros.append(f"{m['lit']} of {m['habitable']} rooms have an outside wall" if m["lit"] >= m["habitable"] - 1 else "")
     pros.append(f"Vastu match {round(m['vastu'] * 100)}%" if m["vastu"] >= 0.7 else "")
-    pros.append("kitchen next to dining / hall" if m["adjacency"] >= 0.85 else "")
+    pros.append("hall at the entrance, toilet opens from the hall" if m["adjacency"] >= 0.85 else "")
     cons.append(f"passage {m['passage_pct']:g}% of the area" if m["passage_pct"] > 8 else "")
     cons.append(f"only {m['lit']} of {m['habitable']} rooms have an outside wall" if m["lit"] < m["habitable"] - 1 else "")
     cons.append(f"Vastu match only {round(m['vastu'] * 100)}%" if m["vastu"] < 0.5 else "")
@@ -241,7 +241,8 @@ def collect_plans(req: dict) -> list[dict]:
 def generate_options(req: dict, n: int = 3) -> dict:
     """-> {"options": [{plan, label, why, pros, cons, metrics}], "found": int, "message": str}"""
     n = max(2, min(5, int(n or 3)))
-    plans = collect_plans(req)
+    from . import narrow
+    plans = narrow.plans(req) if narrow.applicable(req) else collect_plans(req)
     if not plans:
         plans = [layout.generate(copy.deepcopy(req))]   # raises the normal LayoutError with the usual options
     scored = []

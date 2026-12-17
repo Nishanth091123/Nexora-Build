@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from .. import llm
 from ..models import AIConversation, AIMessage, AppSetting, Design, Project, StoredFile, User
 from ..seed import DEFAULT_SETTINGS
-from . import calc, docs, lang, tools
+from . import calc, docs, lang, rulebook, tools
 from .tools import ToolDenied, ToolResult
 
 log = logging.getLogger("nexora.ai")
@@ -107,12 +107,31 @@ def quick_route(text: str) -> str | None:
     return None
 
 
+_STRUCT = (r"stair|sun ?shade|projection|portico|porch|ramp|septic|compound wall|watchman|balcony|cantilever|ledge|motor room|"
+           r"meter room|gate pillar|படிக்கட்டு|ஸ்டேர்|சன் ?ஷேட்|போர்டிகோ")
+_QWORDS = (r"allow|permit|permissible|can i|can we|possible|inside|within|ok\b|rule|clause|legal|போடலாமா|அனுமதி|முடியுமா|வரலாமா|சரியா|விதி")
+_PLANWORDS = r"\bplan\b|layout|bhk|bedroom|bed room|design|draw|generate|வரை|வடிவமை"
+
+
+def rule_question(text: str) -> bool:
+    """1.29.2: a rule-book question such as "staircase in setback space allowed? 30x40" – answered from the TNCDBR book,
+    never sent to the setback calculator that asks for a road width."""
+    t = (text or "").lower()
+    if re.search(r"tncdbr|rule ?book|annexure|self[- ]?certif|சுய ?சான்று", t):
+        return True
+    return bool(re.search(r"set ?back|செட்பேக்|setpack", t) and re.search(_STRUCT, t) and re.search(_QWORDS, t)
+                and not re.search(_PLANWORDS, t))
+
+
 def regex_route(text: str, agent: str, has_attachment: bool, pending: dict | None) -> tuple[str, dict]:
     t = " " + (text or "").lower() + " "
     if has_attachment:
         return "drawing", {}
     if re.search(r"vastu|vaastu|vasthu|வாஸ்து", t) and not re.search(r"\d+\s*(x|×|by)\s*\d+", t):
         return "vastu", {}
+    if re.search(r"tncdbr|rule ?book|annexure|self[- ]?certif|சுய ?சான்று|approval fee|scrutiny fee|permit fee|single window|\bswp\b|\bfsi\b|\bfar\b|parking (rule|requirement)|rain ?water harvest|\brule \d+", t) \
+            and not re.search(r"\d+\s*(x|×|by)\s*\d+", t):
+        return "knowledge", {"query": text}   # 1.29.0: TNCDBR rule book + self-certification data
     if re.search(r"setback|set back|செட்பேக்", t):
         m = re.search(NUM + r"\s*(?:x|×|by|\*)\s*" + NUM, t)
         r = re.search(NUM + r"\s*(?:ft|feet|')\s*(?:wide\s*)?road|road\s*(?:width)?\s*" + NUM, t)
@@ -407,6 +426,8 @@ def respond(db: Session, user: User, conv: AIConversation, text: str, perms: dic
         tool = "drawing" if attachment.original_name.lower().rsplit(".", 1)[-1] in ("dxf", "png", "jpg", "jpeg", "webp", "pdf") \
             and (agent in ("drawing", "design", "vastu", "quantity") or re.search(r"plan|drawing|room|வரைபட|analy", text.lower())) \
             else "docs"
+    elif rule_question(text):
+        tool, args = "knowledge", {"query": text}   # 1.29.2: TNCDBR rule book answers
     elif _ambiguous_rooms(text):
         # "20x40, 4 rooms – cost?": rooms could mean bedrooms or all rooms → always the tool that asks
         # (never left to the AI model, which sometimes answered with a guess)
@@ -493,6 +514,13 @@ def respond(db: Session, user: User, conv: AIConversation, text: str, perms: dic
     for e in kb_hits:
         srcs.append({"kind": "kb", "title": e["title"], "ref": e["source"], "snippet": e["text"][:600],
                      "category": e["category"], "id": e["id"]})
+    if tool in ("knowledge", "setback", "docs", "drawing") and not res.questions:   # 1.29.0: the TNCDBR 2019 rule book
+        try:
+            for e in rulebook.search(search or text, k=3 if tool == "knowledge" else 1, min_score=7.0 if tool == "knowledge" else 12.0):
+                srcs.append({"kind": "kb", "title": e["title"], "ref": e["source"], "snippet": e["text"][:900],
+                             "category": "rulebook", "id": e["id"]})
+        except Exception as e:  # never break an answer because of the rule book
+            log.info("rule book search skipped: %s", e)
     if tool == "knowledge" and p and (perms is None or perms.get("view")):
         try:
             for h in docs.search(db, p.id, search or text, k=3):

@@ -10,6 +10,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ..approval import selfcert as sc
 from ..approval import sheet as ap
 from ..audit import log_action
 from ..db import get_db
@@ -241,3 +242,110 @@ def put_fee_rates(body: FeeRatesIn, owner: User = Depends(require_owner), db: Se
     db.commit()
     log_action(db, owner, "updated", "settings", "approval_fee_rates", AUTH_LABEL[body.authority])
     return {"authority": body.authority, "rows": rows}
+
+
+# ------------------------------------------------------------------ 1.29.0 self-certification (reference data, limits check, fee)
+def selfcert_reference(db: Session) -> dict:
+    """The owner's editable self-certification reference (check list, fee table, limits). Seeded from the supplied documents."""
+    row = db.get(AppSetting, "selfcert_reference")
+    if row and isinstance(row.value, dict) and row.value.get("checklist"):
+        return row.value
+    ref = sc.default_reference()
+    if row is None:
+        db.add(AppSetting(key="selfcert_reference", value=ref))
+    else:
+        row.value = ref
+    db.commit()
+    return ref
+
+
+@router.get("/selfcert/reference")
+def selfcert_ref(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return selfcert_reference(db)
+
+
+class SelfCertRefIn(BaseModel):
+    fees: list[dict] | None = None
+    checklist: list[dict] | None = None
+    limits: dict | None = None
+    village_categories: list[dict] | None = None
+    fee_note: str | None = None
+
+
+@router.put("/selfcert/reference")
+def selfcert_ref_put(body: SelfCertRefIn, owner: User = Depends(require_owner), db: Session = Depends(get_db)):
+    ref = dict(selfcert_reference(db))
+    if body.fees is not None:
+        ref["fees"] = [{"body": str(f.get("body") or "")[:120], "rate": float(f.get("rate") or 0)} for f in body.fees if f.get("body")]
+    if body.checklist is not None:
+        ref["checklist"] = [{"key": str(c.get("key") or c.get("name") or "")[:40], "name": str(c.get("name") or "")[:160],
+                             "required": bool(c.get("required", True)), "tip": str(c.get("tip") or "")[:200]} for c in body.checklist if c.get("name")]
+    if body.limits is not None:
+        ref["limits"] = {**(ref.get("limits") or {}), **{k: float(v) for k, v in body.limits.items() if k in sc.LIMITS and v not in (None, "")}}
+    if body.village_categories is not None:
+        ref["village_categories"] = [{"category": str(v.get("category") or "")[:30], "rate": float(v.get("rate") or 0)} for v in body.village_categories]
+    if body.fee_note is not None:
+        ref["fee_note"] = body.fee_note[:400]
+    row = db.get(AppSetting, "selfcert_reference")
+    if row is None:
+        row = AppSetting(key="selfcert_reference", value={})
+        db.add(row)
+    row.value = ref
+    db.commit()
+    log_action(db, owner, "updated", "settings", "selfcert_reference", "Self-certification reference data")
+    return ref
+
+
+class SelfCertCheckIn(BaseModel):
+    plan: dict
+    body: str = ""              # local body category (as in the fee table)
+    village_category: str = ""  # A | B | C | D for Village Panchayats
+    stilt: bool = False
+    dwellings: int | None = None
+
+
+@router.post("/projects/{project_id}/selfcert/check")
+def selfcert_check(project_id: int, body: SelfCertCheckIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Is the plan on the screen inside the self-certification limits, and what is the portal fee (₹ per sq.ft of built-up area)?"""
+    p = require_project(db, user, project_id, "approval")
+    c = _permit(db, p)
+    plan, info = _plan_info(db, p, c, CheckIn(plan=body.plan))
+    res = ap.compliance(plan, info)
+    ref = selfcert_reference(db)
+    a = res["area"]
+    sqft_per_m2 = 1 / sc.SQM_PER_SQFT
+    builtup = a["total_builtup_m2"] * sqft_per_m2
+    plot = a["plot_m2"] * sqft_per_m2
+    fsi = round(a["total_builtup_m2"] / a["plot_m2"], 2) if a.get("plot_m2") else None
+    floors = len(plan.get("levels") or [])
+    out = sc.check(ref, builtup_sqft=builtup, plot_sqft=plot, floors=floors, height_m=a.get("height_m"), stilt=body.stilt,
+                   dwellings=body.dwellings, fsi=fsi)
+    rate = sc.fee_rate(ref, body.body, body.village_category) if body.body else None
+    out["fee"] = {"body": body.body, "rate_per_sqft": rate, "builtup_sqft": round(builtup, 1),
+                  "amount": round(rate * builtup) if rate else None, "note": ref.get("fee_note", "")}
+    out["setbacks"] = res["rows"] if isinstance(res.get("rows"), list) else res.get("setbacks")
+    return out
+
+
+class SelfCertCalcIn(BaseModel):
+    builtup_sqft: float | None = None
+    plot_sqft: float | None = None
+    floors: int | None = None
+    height_m: float | None = None
+    stilt: bool = False
+    dwellings: int | None = None
+    body: str = ""
+    village_category: str = ""
+
+
+@router.post("/selfcert/calc")
+def selfcert_calc(body: SelfCertCalcIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Typed numbers → inside the self-certification limits? + the portal fee (₹ per sq.ft of built-up area)."""
+    ref = selfcert_reference(db)
+    fsi = round(body.builtup_sqft / body.plot_sqft, 2) if body.builtup_sqft and body.plot_sqft else None
+    out = sc.check(ref, builtup_sqft=body.builtup_sqft, plot_sqft=body.plot_sqft, floors=body.floors, height_m=body.height_m,
+                   stilt=body.stilt, dwellings=body.dwellings, fsi=fsi)
+    rate = sc.fee_rate(ref, body.body, body.village_category) if body.body else None
+    out["fee"] = {"body": body.body, "rate_per_sqft": rate, "builtup_sqft": body.builtup_sqft,
+                  "amount": round(rate * body.builtup_sqft) if rate and body.builtup_sqft else None, "note": ref.get("fee_note", "")}
+    return out
